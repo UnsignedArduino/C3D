@@ -17,9 +17,9 @@ up:
 | Area | File | State |
 |---|---|---|
 | Math: `Vec3`, `Quat`, `Mat4`, `Mat3`, `EulerOrder`, `clamp1` | `C3D_math.ts` | Done |
-| Scene graph: `Object3D` | `C3D_object3d.ts` | Core done, convenience methods not yet |
+| Scene graph: `Object3D` | `C3D_object3d.ts` | Done |
 | Cameras: `Camera`, `PerspectiveCamera`, `OrthographicCamera`, `Frustum` | `C3D_camera.ts` | Done |
-| Geometry and materials: `Mesh`, `Material`, `CullMode`, `SingleColorMaterial`, `FaceColorMaterial`, `TextureMaterial`, `Model` | `C3D_model.ts` | Core done, mesh builders and `fromOBJ` not yet |
+| Geometry and materials: `Mesh`, `Material`, `CullMode`, `SingleColorMaterial`, `FaceColorMaterial`, `TextureMaterial`, `Model` | `C3D_model.ts` | Core done, including `Mesh.box`. The other mesh builders and `fromOBJ` not yet |
 | Scene, renderer: `Scene`, `Renderer`, `RendererStats` | `C3D_renderer.ts` | Core done, unlit: transform, near/far/side clipping, per-model frustum culling, back/front-face culling, float z-buffer, single and per-face colour, stats. Not yet: `TextureMaterial` path, `wireframe`, `collectStats` gating, `backgroundImage`, removing the per-frame allocations in scene traversal and the clipper |
 | Lights, raycasting | — | Not started |
 | Arcade integration, blocks | — | Not started |
@@ -130,7 +130,7 @@ Behaviour you can't tell from the signatures:
 
 ---
 
-## 3. Scene graph: `Object3D` (core done)
+## 3. Scene graph: `Object3D` (done)
 
 ```ts
 class Object3D {
@@ -188,12 +188,12 @@ are the ones that assume `W = T·R·S`:
 If this ever needs enforcing, `_setParent` could dot the columns of `_mTmp` and warn when they aren't
 close to orthogonal.
 
-### Still to add
+### Convenience methods
 
 These are convenience methods for user code. The renderer never calls them.
 
 ```ts
-lookAt(target: Vec3, up?: Vec3): Object3D
+lookAt(target: Vec3, up: Vec3 = null): Object3D          // both in world space; null = Vec3.UP
 rotateOnAxis(axis: Vec3, angle: number): Object3D        // local axis, must be unit
 rotateOnWorldAxis(axis: Vec3, angle: number): Object3D   // axis in the parent's frame
 translateOnAxis(axis: Vec3, distance: number): Object3D  // local axis; FORWARD moves forward
@@ -204,8 +204,17 @@ getObjectByName(name: string): Object3D
 ```
 
 `rotateOnAxis` builds a delta with `setFromNormalAxisAngle` and applies it with `multiplyThisWithB`.
-`rotateOnWorldAxis` applies it with `multiplyAWithThis`. `lookAt` calls
-`setLookRotationFromUnitVectors` on the normalized direction to the target.
+`rotateOnWorldAxis` applies it with `multiplyAWithThis`. Both renormalize, so calling them every
+frame doesn't drift.
+
+`lookAt` moves the target and `up` into the parent's space with the inverse of its world matrix, then
+calls `setLookRotationFromUnitVectors` on the normalized direction to the target. Undoing only the
+parent's rotation would miss the target under a mirrored or non-uniformly scaled parent. If the
+target is at the node's own position, nothing changes.
+
+`lookAt`, `getWorldPosition` and `getWorldDirection` refresh the ancestors' matrices first, so they
+are correct even when something moved since the last render. Their scratch objects are shared
+statics, created on first use.
 
 **−Z is forward for every node**, cameras and lights included. three.js uses +Z for objects and −Z for
 cameras; having one convention means `lookAt` and `getWorldDirection` never need a special case.
@@ -389,7 +398,7 @@ class Mesh {
                               // computes faceNormals and boundingRadius, not vertexNormals
     positions: number[]       // 3 per vertex
     indices: number[]         // 3 per triangle, counter-clockwise seen from outside
-    uvs: number[]             // 2 per vertex, or null; only TextureMaterial reads them
+    uvs: number[]             // 2 per vertex, or null; (0, 0) = top left of the image, v down. Only TextureMaterial reads them
     vertexNormals: number[]   // 3 per vertex; unset until computeVertexNormals. Only Gouraud needs them (§7)
     faceNormals: number[]     // 3 per triangle, unit; (0, 0, 0) for a degenerate triangle
     boundingRadius: number    // around the local origin; a plain field for speed, treat it as read-only
@@ -398,8 +407,9 @@ class Mesh {
     computeVertexNormals(smoothAngle = 0): void   // degrees; 0 = every edge hard
     computeBoundingRadius(): void
 
+    static box(w = 1, h = 1, d = 1): Mesh         // full side lengths, centred on the origin
+
     // not yet written
-    static box(w = 1, h = 1, d = 1): Mesh
     static plane(w = 1, d = 1, segsX = 1, segsZ = 1): Mesh
     static sphere(r = 1, segs = 8, rings = 6): Mesh
     static cylinder(r = 1, h = 1, segs = 8): Mesh
@@ -435,7 +445,7 @@ class Model extends Object3D {
     constructor(mesh: Mesh, material: Material = null)   // null = new SingleColorMaterial(1)
 
     // not yet written
-    static fromOBJ(text: string): Model   // SingleColorMaterial, or FaceColorMaterial if the file uses usemtl
+    static fromOBJ(text: string): Model   // SingleColorMaterial, or FaceColorMaterial if the file uses usemtl. Flips v
 }
 ```
 
@@ -496,6 +506,13 @@ new Model(Mesh.box(), new TextureMaterial(crateImg))     // a texture
   the positions. Every builder fills them in so any built-in mesh can take a texture; other materials
   ignore them, and the renderer only carries them in the vertex stride for `TextureMaterial`.
   A `TextureMaterial` on a mesh with no `uvs` is an error, checked once per model.
+- **UV (0, 0) is the top left of the image, and v goes down.** This is a deliberate choice to match
+  Arcade images, where row 0 is at the top: u maps to x and v to y, and the textured path never
+  flips anything. It differs from three.js and OBJ files, which start at the bottom left, so
+  `fromOBJ` must store `1 - v`, and so must anyone copying UVs over by hand. Every builder follows
+  it.
+- **`box` shows the whole texture on each face,** upright and unmirrored from outside, which is why
+  it has 24 vertices and not 8.
 - **Builders document their triangle order** (e.g. `box`: +X, −X, +Y, −Y, +Z, −Z, two triangles
   each), so a `FaceColorMaterial` colour array can be written for them by hand. That order survives
   `computeVertexNormals`.
@@ -734,14 +751,14 @@ labels. Design this layer before the core API settles.
 
 ## 11. Build order
 
-1. `Object3D` convenience methods and `Mesh.box`. (`Model`, the materials, and `Mesh` with
-   `computeFaceNormals`, `computeVertexNormals` and `computeBoundingRadius` are done.)
-2. Renderer: transform, near and side clipping over the strided buffer, a flat-colour rasterizer,
+1. **Done.** `Object3D` convenience methods and `Mesh.box`.
+2. **Core done** (leftovers are in the status table). Renderer: transform, near and side clipping over the strided buffer, a flat-colour rasterizer,
    z-buffer and per-model frustum culling. Unlit only (§6).
 3. `ShadeTable` with the default ramps, `scene.ambient`, `DirectionalLight` and `Flat` shading
    (§7). One dot product per face gives most of the visual payoff.
 4. The other mesh builders and Gouraud shading.
 5. UVs in the vertex stride and the textured rasterizer path (`TextureMaterial` itself exists).
+   (0, 0) is the top left of the image, so no v flip (§6).
 6. `PointLight` and fog.
 7. `Engine.start`, `Billboard` and `raycast`.
 8. Blocks façade.

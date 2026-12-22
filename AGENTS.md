@@ -66,15 +66,15 @@ order for everything not yet written. The two companion docs it references:
 1. **Math (shipped)** — `Vec3`, `Quat`, `Mat4`, `Mat3`, `Frustum`, `EulerOrder`, `clamp1`. Value types
    with mutating, chainable methods (three.js style: `this = ...`, returns `this`). `clone()` is the
    only allocating method on any of them.
-2. **Scene graph (core shipped)** — `Object3D`: local/world matrices, parenting with both
+2. **Scene graph (shipped)** — `Object3D`: local/world matrices, parenting with both
    world-preserving (`attachToParent`/`detachFromParent`) and local-preserving (`addChild`/
    `removeChild`) semantics, cycle rejection, two-flag dirty tracking (`_localDirty` for TRS changes,
    `_worldDirty` for ancestor changes).
 3. **Cameras (shipped)** — `Camera`, `PerspectiveCamera`, `OrthographicCamera` in `C3D_camera.ts`.
 4. **Geometry and materials (core shipped)** — `Mesh` (flat `positions`/`indices`/`uvs` arrays,
    face/vertex normals, bounding radius), `Material` with `SingleColorMaterial`, `FaceColorMaterial`
-   and `TextureMaterial`, `CullMode`, and `Model` in `C3D_model.ts`. Mesh builders
-   (`Mesh.box` etc.) and `Model.fromOBJ` aren't written yet; see api-design.md §6.
+   and `TextureMaterial`, `CullMode`, and `Model` in `C3D_model.ts`. `Mesh.box` is
+   written; the other mesh builders and `Model.fromOBJ` aren't yet; see api-design.md §6.
 5. **Scene and renderer (core shipped, unlit)** — `Scene`, `Renderer` and `RendererStats` in
    `C3D_renderer.ts`: transform, clipping, frustum and face culling, float z-buffer, single and
    per-face colour. Texturing and the rest are listed in api-design.md's status table and §5. The
@@ -96,6 +96,9 @@ order for everything not yet written. The two companion docs it references:
   function call costs ~45ns (a frame allocation + trampoline round-trip, not a real call — see
   simulator-performance.md §1–2); interfaces compile to `mapGetByString`. Per-vertex/per-pixel code
   must read matrix/vector data out of flat arrays into locals ahead of time, per api-design.md §1/§5.
+- **UV (0, 0) is the top left of the image, v goes down**, matching Arcade images. This is
+  deliberately not the three.js/OBJ convention (bottom left): anything importing those must store
+  `1 - v`.
 - **Static class fields don't reliably initialize** in this target — constants are lazy `static get`
   properties backed by a `static _field`, not `static readonly`.
 - Keep any future "blocks" façade (`//% blockId=...` wrappers) in a separate file from the engine

@@ -49,6 +49,125 @@ namespace C3D {
       return this;
     }
 
+    // The methods from here to getObjectByName are conveniences for user code.
+    // The renderer never calls them.
+
+    // Shared by every node: nothing that uses these calls back into user code.
+    // Created on first use, see Vec3.UP for why
+    private static _qScratch: Quat;
+    private static _vScratch: Vec3;
+    private static _upScratch: Vec3;
+    private static _mScratch: Mat4;
+
+    private static _createScratch() {
+      if (Object3D._qScratch) return;
+      Object3D._qScratch = new Quat();
+      Object3D._vScratch = new Vec3();
+      Object3D._upScratch = new Vec3();
+      Object3D._mScratch = new Mat4();
+    }
+
+    // Turns this node so its forward (local -Z) points at target. target and up
+    // are in world space, up defaults to Vec3.UP and doesn't need to be unit.
+    // Does nothing if target is at this node's position.
+    public lookAt(target: Vec3, up: Vec3 = null): Object3D {
+      Object3D._createScratch();
+      const dir = Object3D._vScratch.copy(target);
+      const localUp = Object3D._upScratch.copy(up ? up : Vec3.UP);
+
+      // Solve in the parent's space, since that's the space rotation is in.
+      // Unlike undoing the parent's rotation, this still aims exactly when the
+      // parent is mirrored or scaled unevenly.
+      if (this.parent) {
+        this.parent._updateWorldUpward();
+        // a collapsed scale axis has no inverse, so treat target as local
+        if (this.parent.worldMatrix.determinant3() !== 0) {
+          const inv = Object3D._mScratch.copy(this.parent.worldMatrix).invert();
+          dir.applyMat4(inv);
+          localUp.transformDirection(inv);
+        }
+      }
+
+      dir.sub(this.position).normalize();
+      if (dir.lengthSquared() === 0) return this;
+      localUp.normalize();
+      // goes through the scratch Quat because a look-at leaves temporaries
+      // behind on the Quat it is called on
+      this.rotation.copy(
+        Object3D._qScratch.setLookRotationFromUnitVectors(dir, localUp),
+      );
+      return this;
+    }
+
+    // axis is in local space and must be unit
+    public rotateOnAxis(axis: Vec3, angle: number): Object3D {
+      Object3D._createScratch();
+      // normalize so float error doesn't build up when called every frame
+      this.rotation
+        .multiplyThisWithB(
+          Object3D._qScratch.setFromNormalAxisAngle(axis, angle),
+        )
+        .normalize();
+      return this;
+    }
+
+    // axis is in the parent's space (world space if there is no parent) and must
+    // be unit. Rotates around this node's own position
+    public rotateOnWorldAxis(axis: Vec3, angle: number): Object3D {
+      Object3D._createScratch();
+      this.rotation
+        .multiplyAWithThis(
+          Object3D._qScratch.setFromNormalAxisAngle(axis, angle),
+        )
+        .normalize();
+      return this;
+    }
+
+    // axis is in local space and must be unit. distance is in the parent's units,
+    // this node's own scale doesn't affect it
+    public translateOnAxis(axis: Vec3, distance: number): Object3D {
+      Object3D._createScratch();
+      this.position.addScaled(
+        Object3D._vScratch.copy(axis).applyUnitQuat(this.rotation),
+        distance,
+      );
+      return this;
+    }
+
+    // up to date even if this node or an ancestor moved since the last render
+    public getWorldPosition(out: Vec3): Vec3 {
+      this._updateWorldUpward();
+      const e = this.worldMatrix.e;
+      return out.set(e[12], e[13], e[14]);
+    }
+
+    // unit vector this node's forward (local -Z) points along in world space, up
+    // to date like getWorldPosition
+    public getWorldDirection(out: Vec3): Vec3 {
+      this._updateWorldUpward();
+      const e = this.worldMatrix.e;
+      return out.set(-e[8], -e[9], -e[10]).normalize();
+    }
+
+    // calls cb on this node, then on every descendant, parents before children.
+    // Don't add or remove nodes inside cb
+    public traverse(cb: (o: Object3D) => void): void {
+      cb(this);
+      const children = this.children;
+      for (let i = 0; i < children.length; i++) children[i].traverse(cb);
+    }
+
+    // first match in traverse order, starting with this node. null if none
+    public getObjectByName(name: string): Object3D {
+      if (this.name === name) return this;
+      const children = this.children;
+      for (let i = 0; i < children.length; i++) {
+        const found = children[i].getObjectByName(name);
+        if (found) return found;
+      }
+      return null;
+    }
+
     public localMatrix: Mat4;
     public worldMatrix: Mat4;
 

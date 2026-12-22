@@ -10,8 +10,9 @@ namespace C3D {
     // 3 nums - face direction at each triangle
     public faceNormals: number[];
 
-    // 2 nums - uv position per vertex from u v (texture 0-1 space), use for
-    // TextureMaterial
+    // 2 nums - uv position per vertex from u v (texture 0-1 space, (0, 0) is the
+    // top left of the image and v goes down, like Arcade images. Not like OBJ
+    // files or three.js, which start at the bottom left), use for TextureMaterial
     public uvs: number[];
 
     // only read, do not overwrite, not a getter for perf
@@ -235,7 +236,72 @@ namespace C3D {
       this.boundingRadius = Math.sqrt(maxSq);
     }
 
-    // static helpers later
+    // w x h x d box centred on the origin. Two triangles per face, in the order
+    // +X, -X, +Y, -Y, +Z, -Z, so a FaceColorMaterial needs 12 colours.
+    //
+    // Each face has its own 4 vertices, because its corners need their own uvs,
+    // and shows the whole texture upright seen from outside (the top of the
+    // texture points to -Z on +Y, and to +Z on -Y).
+    public static box(w: number = 1, h: number = 1, d: number = 1): Mesh {
+      const x = w / 2;
+      const y = h / 2;
+      const z = d / 2;
+      // per face, seen from outside: bottom left, bottom right, top right, top left
+      // biome-ignore format: one vertex per line
+      const positions = [
+        // +X
+        x, -y, z,
+        x, -y, -z,
+        x, y, -z,
+        x, y, z,
+        // -X
+        -x, -y, -z,
+        -x, -y, z,
+        -x, y, z,
+        -x, y, -z,
+        // +Y
+        -x, y, z,
+        x, y, z,
+        x, y, -z,
+        -x, y, -z,
+        // -Y
+        -x, -y, -z,
+        x, -y, -z,
+        x, -y, z,
+        -x, -y, z,
+        // +Z
+        -x, -y, z,
+        x, -y, z,
+        x, y, z,
+        -x, y, z,
+        // -Z
+        x, -y, -z,
+        -x, -y, -z,
+        -x, y, -z,
+        x, y, -z,
+      ];
+      const indices: number[] = [];
+      const uvs: number[] = [];
+      for (let v = 0; v < 24; v += 4) {
+        indices.push(v);
+        indices.push(v + 1);
+        indices.push(v + 2);
+        indices.push(v);
+        indices.push(v + 2);
+        indices.push(v + 3);
+        uvs.push(0);
+        uvs.push(1);
+        uvs.push(1);
+        uvs.push(1);
+        uvs.push(1);
+        uvs.push(0);
+        uvs.push(0);
+        uvs.push(0);
+      }
+      return new Mesh(positions, indices, uvs);
+    }
+
+    // other builders later
   }
 
   export abstract class Material {
