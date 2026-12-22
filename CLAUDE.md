@@ -28,6 +28,17 @@ mkc build -j   # run this specifically to check that a build succeeds
 reload, so `mkc build -j` is only needed when an explicit build check is wanted (e.g. before wrapping
 up a change) rather than for routine edits.
 
+Format with Biome (via `pnpm`; run `pnpm install` once on a fresh clone) after editing any root `.ts`
+file, and before committing:
+
+```bash
+pnpm format         # formats the root *.ts files in place
+pnpm format:check   # reports unformatted files without changing them
+```
+
+Biome is formatter-only here (linting and import sorting are off in `biome.json`). To keep a statement's
+hand-aligned layout, put `// biome-ignore format: <reason>` above it. All text files use LF line endings.
+
 To view output: make sure `mkc serve` is running, open `127.0.0.1:7001` with the chrome-devtools MCP,
 read `console.log` output via the console tools, and take a screenshot to confirm visual output.
 
