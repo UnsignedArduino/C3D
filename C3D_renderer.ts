@@ -31,9 +31,9 @@ namespace C3D {
     public trianglesInput = 0;
     public trianglesTrivialReject = 0;
     public trianglesTrivialAccept = 0;
-    public trianglesClipped = 0;  // sent to the clipper
-    public trianglesClippedAway = 0;  // sent to the clipper, nothing left
-    public trianglesClipOutput = 0;  // fan triangles the clipper emitted
+    public trianglesClipped = 0; // sent to the clipper
+    public trianglesClippedAway = 0; // sent to the clipper, nothing left
+    public trianglesClipOutput = 0; // fan triangles the clipper emitted
 
     public trianglesCulled = 0;
     public trianglesRasterized = 0;
@@ -72,7 +72,7 @@ namespace C3D {
     // material data
     private _matType: number;
     private _matSingleColor: number;
-    private _matFaceColors: number[]
+    private _matFaceColors: number[];
     private _matTexture: Image;
 
     public readonly stats: RendererStats;
@@ -137,11 +137,12 @@ namespace C3D {
       }
     }
 
-    private static _modelDefinitelyOutsideFrustum(model: Model,
-                                                  camera: Camera): boolean {
+    private static _modelDefinitelyOutsideFrustum(
+      model: Model,
+      camera: Camera,
+    ): boolean {
       const we = model.worldMatrix.e;
-      const r = model.mesh.boundingRadius *
-        model.worldMatrix.maxScaleOnAxis();
+      const r = model.mesh.boundingRadius * model.worldMatrix.maxScaleOnAxis();
       return !camera.frustum.sphereInFrustum(we[12], we[13], we[14], r);
     }
 
@@ -173,12 +174,24 @@ namespace C3D {
       const vertexBuf = this._vertexBuf;
       const clipCodeBuf = this._clipCodeBuf;
       const e = this._mvpMat4.e;
-      const m00 = e[0], m10 = e[1], m20 = e[2], m30 = e[3];
-      const m01 = e[4], m11 = e[5], m21 = e[6], m31 = e[7];
-      const m02 = e[8], m12 = e[9], m22 = e[10], m32 = e[11];
-      const m03 = e[12], m13 = e[13], m23 = e[14], m33 = e[15];
+      const m00 = e[0],
+        m10 = e[1],
+        m20 = e[2],
+        m30 = e[3];
+      const m01 = e[4],
+        m11 = e[5],
+        m21 = e[6],
+        m31 = e[7];
+      const m02 = e[8],
+        m12 = e[9],
+        m22 = e[10],
+        m32 = e[11];
+      const m03 = e[12],
+        m13 = e[13],
+        m23 = e[14],
+        m33 = e[15];
       const vertexCount = this._vertexCount;
-      for (let i = 0; i < vertexCount; i ++) {
+      for (let i = 0; i < vertexCount; i++) {
         const x = positions[i * 3];
         const y = positions[i * 3 + 1];
         const z = positions[i * 3 + 2];
@@ -218,7 +231,7 @@ namespace C3D {
       this._vertexBufCount = vertexCount * VERTEX_STRIDE;
       this._clipCodeBufCount = vertexCount;
     }
-    
+
     private _triangleClipAndFan() {
       let trianglesInput = 0;
       let trianglesTrivialReject = 0;
@@ -237,7 +250,7 @@ namespace C3D {
       let vertexBufCount = this._vertexBufCount;
       const triangleCount = this._triangleCount;
       trianglesInput += triangleCount;
-      for (let i = 0; i < triangleCount; i ++) {
+      for (let i = 0; i < triangleCount; i++) {
         const v0 = indices[i * 3];
         const v1 = indices[i * 3 + 1];
         const v2 = indices[i * 3 + 2];
@@ -247,7 +260,7 @@ namespace C3D {
         // trivial reject
         if ((c0 & c1 & c2) != 0) {
           // in the original code we don't emit the triangle
-          trianglesTrivialReject ++;
+          trianglesTrivialReject++;
         }
         // trivial accept
         else if ((c0 | c1 | c2) == 0) {
@@ -256,14 +269,14 @@ namespace C3D {
           indicesBuf[indicesBufCount++] = v1;
           indicesBuf[indicesBufCount++] = v2;
           faceBuf[faceBufCount++] = i;
-          trianglesTrivialAccept ++;
+          trianglesTrivialAccept++;
         }
         // partial clip
         else {
-          trianglesClipped ++;
+          trianglesClipped++;
           let polyA: number[] = [];
           for (const v of [v0, v1, v2]) {
-            for (let j = 0; j < VERTEX_STRIDE; j ++) {
+            for (let j = 0; j < VERTEX_STRIDE; j++) {
               polyA.push(vertexBuf[v * VERTEX_STRIDE + j]);
             }
           }
@@ -274,49 +287,58 @@ namespace C3D {
           let prevOff: number;
           let prevD;
           let isDead = false;
-          for (let p = 0; p < 6; p ++) {
+          for (let p = 0; p < 6; p++) {
             const plane = 1 << p;
             if ((planesToClip & plane) == 0) {
               continue;
             }
-            const planeOffset= p * 4;
+            const planeOffset = p * 4;
             const a = PLANES[planeOffset];
             const b = PLANES[planeOffset + 1];
             const c = PLANES[planeOffset + 2];
             const d = PLANES[planeOffset + 3];
             prevOff = (polyACount - 1) * VERTEX_STRIDE;
-            prevD = a*polyA[prevOff] + b*polyA[prevOff + 1] +
-              c*polyA[prevOff + 2] + d*polyA[prevOff + 3];
+            prevD =
+              a * polyA[prevOff] +
+              b * polyA[prevOff + 1] +
+              c * polyA[prevOff + 2] +
+              d * polyA[prevOff + 3];
             polyBCount = 0;
-            for (let j = 0; j < polyACount; j ++) {
+            for (let j = 0; j < polyACount; j++) {
               const currOff = j * VERTEX_STRIDE;
-              const currD = a*polyA[currOff] + b*polyA[currOff + 1] +
-                c*polyA[currOff + 2] + d*polyA[currOff + 3];
-              if (currD >= 0) {  // if inside
-                if (prevD < 0) { // if prev outside
+              const currD =
+                a * polyA[currOff] +
+                b * polyA[currOff + 1] +
+                c * polyA[currOff + 2] +
+                d * polyA[currOff + 3];
+              if (currD >= 0) {
+                // if inside
+                if (prevD < 0) {
+                  // if prev outside
                   // emit intersection of curr and prev into polyB
                   const t = currD / (currD - prevD);
-                  for (let k = 0; k < VERTEX_STRIDE; k ++) {
+                  for (let k = 0; k < VERTEX_STRIDE; k++) {
                     polyB[polyBCount * VERTEX_STRIDE + k] =
                       polyA[currOff + k] +
                       t * (polyA[prevOff + k] - polyA[currOff + k]);
                   }
-                  polyBCount ++;
+                  polyBCount++;
                 }
                 // emit cur into polyB
-                for (let k = 0; k < VERTEX_STRIDE; k ++) {
+                for (let k = 0; k < VERTEX_STRIDE; k++) {
                   polyB[polyBCount * VERTEX_STRIDE + k] = polyA[currOff + k];
                 }
-                polyBCount ++;
-              } else if (prevD >= 0) { // if prev inside
+                polyBCount++;
+              } else if (prevD >= 0) {
+                // if prev inside
                 // emit intersection of prev and curr into polyB
                 const t = prevD / (prevD - currD);
-                for (let k = 0; k < VERTEX_STRIDE; k ++) {
+                for (let k = 0; k < VERTEX_STRIDE; k++) {
                   polyB[polyBCount * VERTEX_STRIDE + k] =
                     polyA[prevOff + k] +
                     t * (polyA[currOff + k] - polyA[prevOff + k]);
                 }
-                polyBCount ++;
+                polyBCount++;
               }
               prevOff = currOff;
               prevD = currD;
@@ -335,16 +357,16 @@ namespace C3D {
             }
           }
           if (isDead) {
-            trianglesClippedAway ++;
+            trianglesClippedAway++;
             continue;
           }
           // append polyA verts to vertexBuf starting at vertexBufCount, base index
           const base = vertexBufCount / VERTEX_STRIDE;
-          for (let j = 0; j < polyACount * VERTEX_STRIDE; j ++) {
+          for (let j = 0; j < polyACount * VERTEX_STRIDE; j++) {
             vertexBuf[vertexBufCount++] = polyA[j];
           }
           // fan out
-          for (let j = 1; j < polyACount - 1; j ++) {
+          for (let j = 1; j < polyACount - 1; j++) {
             indicesBuf[indicesBufCount++] = base;
             indicesBuf[indicesBufCount++] = base + j;
             indicesBuf[indicesBufCount++] = base + j + 1;
@@ -372,7 +394,7 @@ namespace C3D {
       const halfWidthSub = halfWidth - 0.5;
       const halfHeight = 0.5 * this._target.height;
       const halfHeightSub = halfHeight - 0.5;
-      for (let i = 0; i < vertexCount; i ++) {
+      for (let i = 0; i < vertexCount; i++) {
         const ii = i * VERTEX_STRIDE;
         const w = vertexBuf[ii + 3];
         if (w <= 0) {
@@ -380,9 +402,10 @@ namespace C3D {
         }
         const invW = 1 / w;
         // x * invW * halfW + (halfW - 0.5)
-        vertexBuf[ii] = (vertexBuf[ii] * invW * halfWidth) + halfWidthSub;
+        vertexBuf[ii] = vertexBuf[ii] * invW * halfWidth + halfWidthSub;
         // -y * invW * halfH + (halfH - 0.5) (y flip)
-        vertexBuf[ii + 1] = (-vertexBuf[ii + 1] * invW * halfHeight) + halfHeightSub;
+        vertexBuf[ii + 1] =
+          -vertexBuf[ii + 1] * invW * halfHeight + halfHeightSub;
         // z * invW (NDC Z)
         vertexBuf[ii + 2] = vertexBuf[ii + 2] * invW;
         // invW (for perspective correct UVs)
@@ -437,10 +460,10 @@ namespace C3D {
         // cullType is -1 for frontface cull (keep back)
         if (area2 == 0 || (cullType != 0 && area2 * cullType > 0)) {
           // cull this triangle
-          trianglesCulled ++;
+          trianglesCulled++;
           continue;
         }
-        trianglesRasterized ++;
+        trianglesRasterized++;
         // // test wireframe
         // this._target.drawLine(v0x, v0y, v1x, v1y, 1);
         // this._target.drawLine(v1x, v1y, v2x, v2y, 1);
@@ -503,7 +526,7 @@ namespace C3D {
         let shortEdgeDydx = shortEdgeFirstDydx;
         let shortEdgeAnchorX = v0x;
         let shortEdgeAnchorY = v0y;
-        let singleOrFaceColor = 0;  // empty for texture
+        let singleOrFaceColor = 0; // empty for texture
         if (this._matType == 0) {
           singleOrFaceColor = this._matSingleColor;
         } else if (this._matType == 1) {
@@ -519,7 +542,8 @@ namespace C3D {
             shortEdgeAnchorX = v1x;
             shortEdgeAnchorY = v1y;
           }
-          const shortEdgeY = shortEdgeAnchorY + (x - shortEdgeAnchorX) * shortEdgeDydx;
+          const shortEdgeY =
+            shortEdgeAnchorY + (x - shortEdgeAnchorX) * shortEdgeDydx;
           const topY = longEdgeY < shortEdgeY ? longEdgeY : shortEdgeY;
           const bottomY = longEdgeY > shortEdgeY ? longEdgeY : shortEdgeY;
           const yStartValue = Math.ceil(topY);
@@ -533,9 +557,9 @@ namespace C3D {
             if (z < zBuf[j]) {
               zBuf[j] = z;
               frameBuf[j] = singleOrFaceColor;
-              pixelsWritten ++;
+              pixelsWritten++;
             }
-            j ++;
+            j++;
             z += dzdy;
           }
         }
@@ -583,7 +607,7 @@ namespace C3D {
       camera.updateMatrices(width, height);
       // clear
       this._frameBuf.fill(scene.background);
-      this._zBuf.fill(2);  // infinitely far away
+      this._zBuf.fill(2); // infinitely far away
       //// collect models
       const timeModelCollectStart = control.micros();
       const models = Renderer._getModelsFromScene(scene);
@@ -602,18 +626,23 @@ namespace C3D {
         // frustum cull
         if (Renderer._modelDefinitelyOutsideFrustum(model, camera)) {
           const timeModelSetupAndMatsEnd = control.micros();
-          timeModelSetupAndMats += timeModelSetupAndMatsEnd - timeModelSetupAndMatsStart;
+          timeModelSetupAndMats +=
+            timeModelSetupAndMatsEnd - timeModelSetupAndMatsStart;
           modelsCulled++;
           continue;
         }
 
         const timeModelSetupAndMatsEnd = control.micros();
-        timeModelSetupAndMats += timeModelSetupAndMatsEnd - timeModelSetupAndMatsStart;
+        timeModelSetupAndMats +=
+          timeModelSetupAndMatsEnd - timeModelSetupAndMatsStart;
         modelsRendered++;
         // build mvp
         const timeModelMVPsStart = control.micros();
 
-        this._mvpMat4.multiplyAWithB(camera.viewProjectionMatrix, model.worldMatrix);
+        this._mvpMat4.multiplyAWithB(
+          camera.viewProjectionMatrix,
+          model.worldMatrix,
+        );
         // determine cull and mirror
         this._fetchMaterialCull(model);
 
@@ -633,14 +662,16 @@ namespace C3D {
         this._vertexTransformAndClip();
 
         const timeModelVertexTransEnd = control.micros();
-        timeModelVertexTrans += timeModelVertexTransEnd - timeModelVertexTransStart;
+        timeModelVertexTrans +=
+          timeModelVertexTransEnd - timeModelVertexTransStart;
         //// triangle clipping
         const timeModelTriangleClipStart = control.micros();
 
         this._triangleClipAndFan();
 
         const timeModelTriangleClipEnd = control.micros();
-        timeModelTriangleClip += timeModelTriangleClipEnd - timeModelTriangleClipStart;
+        timeModelTriangleClip +=
+          timeModelTriangleClipEnd - timeModelTriangleClipStart;
         //// projection
         const timeModelProjectionStart = control.micros();
 
@@ -649,7 +680,8 @@ namespace C3D {
         this._triangleCount = (this._indicesBufCount / 3) | 0;
 
         const timeModelProjectionEnd = control.micros();
-        timeModelProjection += timeModelProjectionEnd - timeModelProjectionStart;
+        timeModelProjection +=
+          timeModelProjectionEnd - timeModelProjectionStart;
         //// rasterize
         const timeModelRasterizeStart = control.micros();
 
@@ -684,17 +716,35 @@ namespace C3D {
     Left = 0b100,
     Right = 0b1000,
     Bottom = 0b10000,
-    Top = 0b100000
+    Top = 0b100000,
   }
 
   const PLANES = [
-    0, 0, 1, 1, // near first
-    0, 0, -1, 1, // far
-    1, 0, 0, 1, // left
-    -1, 0, 0, 1, // right
-    0, 1, 0, 1, // bottom
-    0, -1, 0, 1 // top
+    0,
+    0,
+    1,
+    1, // near first
+    0,
+    0,
+    -1,
+    1, // far
+    1,
+    0,
+    0,
+    1, // left
+    -1,
+    0,
+    0,
+    1, // right
+    0,
+    1,
+    0,
+    1, // bottom
+    0,
+    -1,
+    0,
+    1, // top
   ];
-  
-  const VERTEX_STRIDE = 4;  // x, y, z, w
+
+  const VERTEX_STRIDE = 4; // x, y, z, w
 }

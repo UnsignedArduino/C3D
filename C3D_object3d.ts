@@ -102,7 +102,7 @@ namespace C3D {
           this.localMatrix.copy(this.worldMatrix);
         }
         this.localMatrix.decompose(this.position, this.rotation, this.scale);
-        this._localDirty = true;   // recompose L from TRS next update, so they agree
+        this._localDirty = true; // recompose L from TRS next update, so they agree
       }
       this._worldDirty = true;
     }
@@ -118,11 +118,15 @@ namespace C3D {
           dirty = true;
         }
         if (dirty) {
-          if (this.parent) this.worldMatrix.multiplyAWithB(this.parent.worldMatrix, this.localMatrix);
+          if (this.parent)
+            this.worldMatrix.multiplyAWithB(
+              this.parent.worldMatrix,
+              this.localMatrix,
+            );
           else this.worldMatrix.copy(this.localMatrix);
         }
       } else {
-        dirty = true;   // user wrote worldMatrix; children can't trust their cache
+        dirty = true; // user wrote worldMatrix; children can't trust their cache
       }
 
       this._worldDirty = false;
@@ -140,23 +144,25 @@ namespace C3D {
       if (this._localDirty || this._trsChanged()) {
         this.localMatrix.compose(this.position, this.rotation, this.scale);
       }
-      if (this.parent) this.worldMatrix.multiplyAWithB(this.parent.worldMatrix, this.localMatrix);
+      if (this.parent)
+        this.worldMatrix.multiplyAWithB(
+          this.parent.worldMatrix,
+          this.localMatrix,
+        );
       else this.worldMatrix.copy(this.localMatrix);
     }
 
-    private _trsSnapshot: number[]
+    private _trsSnapshot: number[];
 
     public _trsChanged(): boolean {
       return (
         this._trsSnapshot[0] !== this.position.x ||
         this._trsSnapshot[1] !== this.position.y ||
         this._trsSnapshot[2] !== this.position.z ||
-
         this._trsSnapshot[3] !== this.rotation.x ||
         this._trsSnapshot[4] !== this.rotation.y ||
         this._trsSnapshot[5] !== this.rotation.z ||
         this._trsSnapshot[6] !== this.rotation.w ||
-
         this._trsSnapshot[7] !== this.scale.x ||
         this._trsSnapshot[8] !== this.scale.y ||
         this._trsSnapshot[9] !== this.scale.z

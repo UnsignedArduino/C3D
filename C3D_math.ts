@@ -1,6 +1,6 @@
 namespace C3D {
   export function clamp1(x: number): number {
-    return x < -1 ? -1 : (x > 1 ? 1 : x);
+    return x < -1 ? -1 : x > 1 ? 1 : x;
   }
 
   // standard vec3 class
@@ -220,7 +220,7 @@ namespace C3D {
 
     static _up: Vec3;
     static _forward: Vec3;
-    static _right: Vec3
+    static _right: Vec3;
 
     static get UP(): Vec3 {
       if (!Vec3._up) {
@@ -251,14 +251,24 @@ namespace C3D {
     public z: number;
     public w: number;
 
-    public constructor(x: number = 0, y: number = 0, z: number = 0, w: number = 1) {
+    public constructor(
+      x: number = 0,
+      y: number = 0,
+      z: number = 0,
+      w: number = 1,
+    ) {
       this.x = x;
       this.y = y;
       this.z = z;
       this.w = w;
     }
 
-    public set(x: number = 0, y: number = 0, z: number = 0, w: number = 1): Quat {
+    public set(
+      x: number = 0,
+      y: number = 0,
+      z: number = 0,
+      w: number = 1,
+    ): Quat {
       this.x = x;
       this.y = y;
       this.z = z;
@@ -296,10 +306,18 @@ namespace C3D {
       return this;
     }
 
-    public setFromEuler(x: number, y: number, z: number, order: EulerOrder = EulerOrder.YXZ): Quat {
-      const c1 = Math.cos(x / 2), s1 = Math.sin(x / 2);
-      const c2 = Math.cos(y / 2), s2 = Math.sin(y / 2);
-      const c3 = Math.cos(z / 2), s3 = Math.sin(z / 2);
+    public setFromEuler(
+      x: number,
+      y: number,
+      z: number,
+      order: EulerOrder = EulerOrder.YXZ,
+    ): Quat {
+      const c1 = Math.cos(x / 2),
+        s1 = Math.sin(x / 2);
+      const c2 = Math.cos(y / 2),
+        s2 = Math.sin(y / 2);
+      const c3 = Math.cos(z / 2),
+        s3 = Math.sin(z / 2);
 
       switch (order) {
         case EulerOrder.XYZ: {
@@ -352,7 +370,9 @@ namespace C3D {
     private _aTemp: Vec3;
 
     public setFromUnitVectors(from_vec: Vec3, to_vec: Vec3): Quat {
-      if (!this._aTemp) { this._aTemp = new Vec3(); }
+      if (!this._aTemp) {
+        this._aTemp = new Vec3();
+      }
 
       const d = from_vec.dot(to_vec);
       // parallel
@@ -381,7 +401,9 @@ namespace C3D {
         this.w = 1 + d;
       }
 
-      const m = Math.sqrt(this.x * this.x + this.y * this.y + this.z * this.z + this.w * this.w);
+      const m = Math.sqrt(
+        this.x * this.x + this.y * this.y + this.z * this.z + this.w * this.w,
+      );
       this.x /= m;
       this.y /= m;
       this.z /= m;
@@ -392,9 +414,15 @@ namespace C3D {
 
     public setFromRotationMat(m: Mat4): Quat {
       const e = m.e;
-      const m00 = e[0], m10 = e[1], m20 = e[2];
-      const m01 = e[4], m11 = e[5], m21 = e[6];
-      const m02 = e[8], m12 = e[9], m22 = e[10];
+      const m00 = e[0],
+        m10 = e[1],
+        m20 = e[2];
+      const m01 = e[4],
+        m11 = e[5],
+        m21 = e[6];
+      const m02 = e[8],
+        m12 = e[9],
+        m22 = e[10];
 
       const trace = m00 + m11 + m22;
 
@@ -433,10 +461,18 @@ namespace C3D {
     private _mTemp: Mat4;
 
     public setLookRotationFromUnitVectors(forward: Vec3, up: Vec3): Quat {
-      if (!this._zTemp) { this._zTemp = new Vec3(); }
-      if (!this._xTemp) { this._xTemp = new Vec3(); }
-      if (!this._yTemp) { this._yTemp = new Vec3(); }
-      if (!this._mTemp) { this._mTemp = new Mat4(); }
+      if (!this._zTemp) {
+        this._zTemp = new Vec3();
+      }
+      if (!this._xTemp) {
+        this._xTemp = new Vec3();
+      }
+      if (!this._yTemp) {
+        this._yTemp = new Vec3();
+      }
+      if (!this._mTemp) {
+        this._mTemp = new Mat4();
+      }
 
       // const z = forward.clone().negate(); // must be normalized
       const z = this._zTemp.copy(forward).negate(); // must be normalized
@@ -520,7 +556,8 @@ namespace C3D {
     }
 
     public invert(): Quat {
-      const mSq = this.x * this.x + this.y * this.y + this.z * this.z + this.w * this.w;
+      const mSq =
+        this.x * this.x + this.y * this.y + this.z * this.z + this.w * this.w;
       if (mSq < 1e-12) {
         this.x = this.y = this.z = 0;
         this.w = 1;
@@ -535,7 +572,8 @@ namespace C3D {
     }
 
     public normalize(): Quat {
-      const mSq = this.x * this.x + this.y * this.y + this.z * this.z + this.w * this.w;
+      const mSq =
+        this.x * this.x + this.y * this.y + this.z * this.z + this.w * this.w;
       if (mSq < 1e-12) {
         this.x = this.y = this.z = 0;
         this.w = 1;
@@ -551,7 +589,10 @@ namespace C3D {
 
     public slerp(q: Quat, t: number): Quat {
       // this and q must be unit quaternions
-      let bx = q.x, by = q.y, bz = q.z, bw = q.w;
+      let bx = q.x,
+        by = q.y,
+        bz = q.z,
+        bw = q.w;
 
       let cosOmega = this.x * bx + this.y * by + this.z * bz + this.w * bw;
 
@@ -559,7 +600,10 @@ namespace C3D {
       // rotation) — negate one side if the dot product is negative, or
       // interpolation takes the long way around
       if (cosOmega < 0) {
-        bx = -bx; by = -by; bz = -bz; bw = -bw;
+        bx = -bx;
+        by = -by;
+        bz = -bz;
+        bw = -bw;
         cosOmega = -cosOmega;
       }
 
@@ -586,7 +630,10 @@ namespace C3D {
 
     public nlerp(q: Quat, t: number): Quat {
       // this and q must be unit quaternions
-      let bx = q.x, by = q.y, bz = q.z, bw = q.w;
+      let bx = q.x,
+        by = q.y,
+        bz = q.z,
+        bw = q.w;
 
       const cosOmega = this.x * bx + this.y * by + this.z * bz + this.w * bw;
 
@@ -594,7 +641,10 @@ namespace C3D {
       // rotation) — negate one side if the dot product is negative, or
       // interpolation takes the long way around
       if (cosOmega < 0) {
-        bx = -bx; by = -by; bz = -bz; bw = -bw;
+        bx = -bx;
+        by = -by;
+        bz = -bz;
+        bw = -bw;
       }
 
       this.x += (bx - this.x) * t;
@@ -606,9 +656,14 @@ namespace C3D {
 
     public angleTo(q: Quat): number {
       // angle = 2 * acos(clamp(|dot(this, q)|, -1, 1))
-      return 2 * Math.acos(clamp1(Math.abs(
-        this.x * q.x + this.y * q.y + this.z * q.z + this.w * q.w
-      )));
+      return (
+        2 *
+        Math.acos(
+          clamp1(
+            Math.abs(this.x * q.x + this.y * q.y + this.z * q.z + this.w * q.w),
+          ),
+        )
+      );
     }
 
     public rotateTowards(q: Quat, maxRad: number): Quat {
@@ -625,12 +680,21 @@ namespace C3D {
     }
 
     public toEuler(out: Vec3, order: EulerOrder = EulerOrder.YXZ): Vec3 {
-      const x = this.x, y = this.y, z = this.z, w = this.w;
+      const x = this.x,
+        y = this.y,
+        z = this.z,
+        w = this.w;
 
       // quaternion -> the 9 rotation-matrix terms, as locals (no Mat4 allocation)
-      const xx = x * x, yy = y * y, zz = z * z;
-      const xy = x * y, xz = x * z, yz = y * z;
-      const wx = w * x, wy = w * y, wz = w * z;
+      const xx = x * x,
+        yy = y * y,
+        zz = z * z;
+      const xy = x * y,
+        xz = x * z,
+        yz = y * z;
+      const wx = w * x,
+        wy = w * y,
+        wz = w * z;
 
       const m11 = 1 - 2 * (yy + zz);
       const m12 = 2 * (xy - wz);
@@ -689,7 +753,8 @@ namespace C3D {
           ex = 0;
           ey = Math.atan2(m13, m33);
         }
-      } else { // XZY
+      } else {
+        // XZY
         ez = Math.asin(-clamp1(m12));
         if (Math.abs(m12) < 0.999999) {
           ex = Math.atan2(m32, m22);
@@ -700,7 +765,9 @@ namespace C3D {
         }
       }
 
-      out.x = ex; out.y = ey; out.z = ez;
+      out.x = ex;
+      out.y = ey;
+      out.z = ez;
       return out;
     }
 
@@ -714,7 +781,14 @@ namespace C3D {
     }
   }
 
-  export enum EulerOrder { XYZ, YXZ, ZXY, ZYX, YZX, XZY }
+  export enum EulerOrder {
+    XYZ,
+    YXZ,
+    ZXY,
+    ZYX,
+    YZX,
+    XZY,
+  }
 
   // standard mat4 class
   export class Mat4 {
@@ -765,16 +839,40 @@ namespace C3D {
       const be = b.e;
 
       // Cache original values of 'this' (a)
-      const a00 = ae[0], a01 = ae[4], a02 = ae[8], a03 = ae[12];
-      const a10 = ae[1], a11 = ae[5], a12 = ae[9], a13 = ae[13];
-      const a20 = ae[2], a21 = ae[6], a22 = ae[10], a23 = ae[14];
-      const a30 = ae[3], a31 = ae[7], a32 = ae[11], a33 = ae[15];
+      const a00 = ae[0],
+        a01 = ae[4],
+        a02 = ae[8],
+        a03 = ae[12];
+      const a10 = ae[1],
+        a11 = ae[5],
+        a12 = ae[9],
+        a13 = ae[13];
+      const a20 = ae[2],
+        a21 = ae[6],
+        a22 = ae[10],
+        a23 = ae[14];
+      const a30 = ae[3],
+        a31 = ae[7],
+        a32 = ae[11],
+        a33 = ae[15];
 
       // Cache original values of 'b'
-      const b00 = be[0], b01 = be[4], b02 = be[8], b03 = be[12];
-      const b10 = be[1], b11 = be[5], b12 = be[9], b13 = be[13];
-      const b20 = be[2], b21 = be[6], b22 = be[10], b23 = be[14];
-      const b30 = be[3], b31 = be[7], b32 = be[11], b33 = be[15];
+      const b00 = be[0],
+        b01 = be[4],
+        b02 = be[8],
+        b03 = be[12];
+      const b10 = be[1],
+        b11 = be[5],
+        b12 = be[9],
+        b13 = be[13];
+      const b20 = be[2],
+        b21 = be[6],
+        b22 = be[10],
+        b23 = be[14];
+      const b30 = be[3],
+        b31 = be[7],
+        b32 = be[11],
+        b33 = be[15];
 
       // Column 0
       ae[0] = a00 * b00 + a01 * b10 + a02 * b20 + a03 * b30;
@@ -809,16 +907,40 @@ namespace C3D {
       const e = this.e;
 
       // Cache elements of A for faster column-based evaluation
-      const a00 = ae[0], a01 = ae[4], a02 = ae[8], a03 = ae[12];
-      const a10 = ae[1], a11 = ae[5], a12 = ae[9], a13 = ae[13];
-      const a20 = ae[2], a21 = ae[6], a22 = ae[10], a23 = ae[14];
-      const a30 = ae[3], a31 = ae[7], a32 = ae[11], a33 = ae[15];
+      const a00 = ae[0],
+        a01 = ae[4],
+        a02 = ae[8],
+        a03 = ae[12];
+      const a10 = ae[1],
+        a11 = ae[5],
+        a12 = ae[9],
+        a13 = ae[13];
+      const a20 = ae[2],
+        a21 = ae[6],
+        a22 = ae[10],
+        a23 = ae[14];
+      const a30 = ae[3],
+        a31 = ae[7],
+        a32 = ae[11],
+        a33 = ae[15];
 
       // Cache original values of 'b'
-      const b00 = be[0], b01 = be[4], b02 = be[8], b03 = be[12];
-      const b10 = be[1], b11 = be[5], b12 = be[9], b13 = be[13];
-      const b20 = be[2], b21 = be[6], b22 = be[10], b23 = be[14];
-      const b30 = be[3], b31 = be[7], b32 = be[11], b33 = be[15];
+      const b00 = be[0],
+        b01 = be[4],
+        b02 = be[8],
+        b03 = be[12];
+      const b10 = be[1],
+        b11 = be[5],
+        b12 = be[9],
+        b13 = be[13];
+      const b20 = be[2],
+        b21 = be[6],
+        b22 = be[10],
+        b23 = be[14];
+      const b30 = be[3],
+        b31 = be[7],
+        b32 = be[11],
+        b33 = be[15];
 
       // Column 0
       e[0] = a00 * b00 + a01 * b10 + a02 * b20 + a03 * b30;
@@ -853,16 +975,40 @@ namespace C3D {
       const e = this.e;
 
       // Cache elements of A for faster column-based evaluation
-      const a00 = ae[0], a01 = ae[4], a02 = ae[8], a03 = ae[12];
-      const a10 = ae[1], a11 = ae[5], a12 = ae[9], a13 = ae[13];
-      const a20 = ae[2], a21 = ae[6], a22 = ae[10], a23 = ae[14];
-      const a30 = ae[3], a31 = ae[7], a32 = ae[11], a33 = ae[15];
+      const a00 = ae[0],
+        a01 = ae[4],
+        a02 = ae[8],
+        a03 = ae[12];
+      const a10 = ae[1],
+        a11 = ae[5],
+        a12 = ae[9],
+        a13 = ae[13];
+      const a20 = ae[2],
+        a21 = ae[6],
+        a22 = ae[10],
+        a23 = ae[14];
+      const a30 = ae[3],
+        a31 = ae[7],
+        a32 = ae[11],
+        a33 = ae[15];
 
       // Cache original values of 'b'
-      const b00 = be[0], b01 = be[4], b02 = be[8], b03 = be[12];
-      const b10 = be[1], b11 = be[5], b12 = be[9], b13 = be[13];
-      const b20 = be[2], b21 = be[6], b22 = be[10], b23 = be[14];
-      const b30 = be[3], b31 = be[7], b32 = be[11], b33 = be[15];
+      const b00 = be[0],
+        b01 = be[4],
+        b02 = be[8],
+        b03 = be[12];
+      const b10 = be[1],
+        b11 = be[5],
+        b12 = be[9],
+        b13 = be[13];
+      const b20 = be[2],
+        b21 = be[6],
+        b22 = be[10],
+        b23 = be[14];
+      const b30 = be[3],
+        b31 = be[7],
+        b32 = be[11],
+        b33 = be[15];
 
       // Column 0
       e[0] = a00 * b00 + a01 * b10 + a02 * b20 + a03 * b30;
@@ -937,16 +1083,28 @@ namespace C3D {
       const e = this.e;
       const EPS = 1e-6;
 
-      pos.x = e[12]; pos.y = e[13]; pos.z = e[14];
+      pos.x = e[12];
+      pos.y = e[13];
+      pos.z = e[14];
 
       let sx = Math.sqrt(e[0] * e[0] + e[1] * e[1] + e[2] * e[2]);
       const sy = Math.sqrt(e[4] * e[4] + e[5] * e[5] + e[6] * e[6]);
       const sz = Math.sqrt(e[8] * e[8] + e[9] * e[9] + e[10] * e[10]);
 
       if (this.determinant3() < 0) sx = -sx;
-      scale.x = sx; scale.y = sy; scale.z = sz;
+      scale.x = sx;
+      scale.y = sy;
+      scale.z = sz;
 
-      const e0 = e[0], e1 = e[1], e2 = e[2], e4 = e[4], e5 = e[5], e6 = e[6], e8 = e[8], e9 = e[9], e10 = e[10];
+      const e0 = e[0],
+        e1 = e[1],
+        e2 = e[2],
+        e4 = e[4],
+        e5 = e[5],
+        e6 = e[6],
+        e8 = e[8],
+        e9 = e[9],
+        e10 = e[10];
 
       const validX = Math.abs(sx) > EPS;
       const validY = sy > EPS;
@@ -957,48 +1115,94 @@ namespace C3D {
         // not enough surviving axes to determine a unique rotation — bail
         // rather than emit NaN or an arbitrary-looking-but-meaningless quat
         rot.identity();
-        e[0] = e0; e[1] = e1; e[2] = e2; e[4] = e4; e[5] = e5; e[6] = e6; e[8] = e8; e[9] = e9; e[10] = e10;
+        e[0] = e0;
+        e[1] = e1;
+        e[2] = e2;
+        e[4] = e4;
+        e[5] = e5;
+        e[6] = e6;
+        e[8] = e8;
+        e[9] = e9;
+        e[10] = e10;
         return;
       }
 
       if (validCount === 3) {
-        e[0] /= sx; e[1] /= sx; e[2] /= sx;
-        e[4] /= sy; e[5] /= sy; e[6] /= sy;
-        e[8] /= sz; e[9] /= sz; e[10] /= sz;
+        e[0] /= sx;
+        e[1] /= sx;
+        e[2] /= sx;
+        e[4] /= sy;
+        e[5] /= sy;
+        e[6] /= sy;
+        e[8] /= sz;
+        e[9] /= sz;
+        e[10] /= sz;
       } else {
         // exactly one axis collapsed — normalize the two good columns,
         // rebuild the third as their cross product to keep the basis
         // orthonormal (right-handed: z = x×y, y = z×x, x = y×z)
-        if (validX) { e[0] /= sx; e[1] /= sx; e[2] /= sx; }
-        if (validY) { e[4] /= sy; e[5] /= sy; e[6] /= sy; }
-        if (validZ) { e[8] /= sz; e[9] /= sz; e[10] /= sz; }
+        if (validX) {
+          e[0] /= sx;
+          e[1] /= sx;
+          e[2] /= sx;
+        }
+        if (validY) {
+          e[4] /= sy;
+          e[5] /= sy;
+          e[6] /= sy;
+        }
+        if (validZ) {
+          e[8] /= sz;
+          e[9] /= sz;
+          e[10] /= sz;
+        }
 
         if (!validZ) {
-          e[8] = e[1] * e[6] - e[2] * e[5];   // z = x × y
+          e[8] = e[1] * e[6] - e[2] * e[5]; // z = x × y
           e[9] = e[2] * e[4] - e[0] * e[6];
           e[10] = e[0] * e[5] - e[1] * e[4];
         } else if (!validY) {
-          e[4] = e[9] * e[2] - e[10] * e[1];  // y = z × x
+          e[4] = e[9] * e[2] - e[10] * e[1]; // y = z × x
           e[5] = e[10] * e[0] - e[8] * e[2];
           e[6] = e[8] * e[1] - e[9] * e[0];
         } else {
-          e[0] = e[5] * e[10] - e[6] * e[9];   // x = y × z
+          e[0] = e[5] * e[10] - e[6] * e[9]; // x = y × z
           e[1] = e[6] * e[8] - e[4] * e[10];
           e[2] = e[4] * e[9] - e[5] * e[8];
         }
       }
 
       rot.setFromRotationMat(this);
-      e[0] = e0; e[1] = e1; e[2] = e2; e[4] = e4; e[5] = e5; e[6] = e6; e[8] = e8; e[9] = e9; e[10] = e10;
+      e[0] = e0;
+      e[1] = e1;
+      e[2] = e2;
+      e[4] = e4;
+      e[5] = e5;
+      e[6] = e6;
+      e[8] = e8;
+      e[9] = e9;
+      e[10] = e10;
     }
 
     public invert(): Mat4 {
       const e = this.e;
 
-      const n11 = e[0], n12 = e[4], n13 = e[8], n14 = e[12];
-      const n21 = e[1], n22 = e[5], n23 = e[9], n24 = e[13];
-      const n31 = e[2], n32 = e[6], n33 = e[10], n34 = e[14];
-      const n41 = e[3], n42 = e[7], n43 = e[11], n44 = e[15];
+      const n11 = e[0],
+        n12 = e[4],
+        n13 = e[8],
+        n14 = e[12];
+      const n21 = e[1],
+        n22 = e[5],
+        n23 = e[9],
+        n24 = e[13];
+      const n31 = e[2],
+        n32 = e[6],
+        n33 = e[10],
+        n34 = e[14];
+      const n41 = e[3],
+        n42 = e[7],
+        n43 = e[11],
+        n44 = e[15];
 
       // Calculate 2x2 determinants for sub-matrices
       const t11 = n33 * n44 - n34 * n43;
@@ -1009,9 +1213,9 @@ namespace C3D {
       const t16 = n31 * n42 - n32 * n41;
 
       // Cofactor elements for the first column
-      const c11 = (n22 * t11 - n23 * t12 + n24 * t13);
+      const c11 = n22 * t11 - n23 * t12 + n24 * t13;
       const c12 = -(n21 * t11 - n23 * t14 + n24 * t15);
-      const c13 = (n21 * t12 - n22 * t14 + n24 * t16);
+      const c13 = n21 * t12 - n22 * t14 + n24 * t16;
       const c14 = -(n21 * t13 - n22 * t15 + n23 * t16);
 
       // Overall 4x4 determinant
@@ -1072,17 +1276,28 @@ namespace C3D {
       const e = this.e;
 
       // 1. Cache rotation matrix elements
-      const m00 = e[0], m01 = e[4], m02 = e[8];
-      const m10 = e[1], m11 = e[5], m12 = e[9];
-      const m20 = e[2], m21 = e[6], m22 = e[10];
+      const m00 = e[0],
+        m01 = e[4],
+        m02 = e[8];
+      const m10 = e[1],
+        m11 = e[5],
+        m12 = e[9];
+      const m20 = e[2],
+        m21 = e[6],
+        m22 = e[10];
 
       // 2. Cache translation vector elements
-      const tx = e[12], ty = e[13], tz = e[14];
+      const tx = e[12],
+        ty = e[13],
+        tz = e[14];
 
       // 3. Transpose rotation 3x3 in-place (R^T)
-      e[1] = m01; e[2] = m02;
-      e[4] = m10; e[6] = m12;
-      e[8] = m20; e[9] = m21;
+      e[1] = m01;
+      e[2] = m02;
+      e[4] = m10;
+      e[6] = m12;
+      e[8] = m20;
+      e[9] = m21;
 
       // 4. Compute new translation: -R^T * t
       e[12] = -(m00 * tx + m10 * ty + m20 * tz);
@@ -1090,7 +1305,10 @@ namespace C3D {
       e[14] = -(m02 * tx + m12 * ty + m22 * tz);
 
       // Bottom row remains [0, 0, 0, 1]
-      e[3] = 0; e[7] = 0; e[11] = 0; e[15] = 1;
+      e[3] = 0;
+      e[7] = 0;
+      e[11] = 0;
+      e[15] = 1;
 
       return this;
     }
@@ -1098,9 +1316,9 @@ namespace C3D {
     public determinant3(): number {
       const e = this.e;
       return (
-        e[0] * (e[5] * e[10] - e[9] * e[6])
-        - e[4] * (e[1] * e[10] - e[9] * e[2])
-        + e[8] * (e[1] * e[6] - e[5] * e[2])
+        e[0] * (e[5] * e[10] - e[9] * e[6]) -
+        e[4] * (e[1] * e[10] - e[9] * e[2]) +
+        e[8] * (e[1] * e[6] - e[5] * e[2])
       );
     }
 
@@ -1108,21 +1326,38 @@ namespace C3D {
       const e = this.e;
       let tmp: number;
       // Row 0, Col 1 <-> Row 1, Col 0
-      tmp = e[1]; e[1] = e[4]; e[4] = tmp;
+      tmp = e[1];
+      e[1] = e[4];
+      e[4] = tmp;
       // Row 0, Col 2 <-> Row 2, Col 0
-      tmp = e[2]; e[2] = e[8]; e[8] = tmp;
+      tmp = e[2];
+      e[2] = e[8];
+      e[8] = tmp;
       // Row 0, Col 3 <-> Row 3, Col 0
-      tmp = e[3]; e[3] = e[12]; e[12] = tmp;
+      tmp = e[3];
+      e[3] = e[12];
+      e[12] = tmp;
       // Row 1, Col 2 <-> Row 2, Col 1
-      tmp = e[6]; e[6] = e[9]; e[9] = tmp;
+      tmp = e[6];
+      e[6] = e[9];
+      e[9] = tmp;
       // Row 1, Col 3 <-> Row 3, Col 1
-      tmp = e[7]; e[7] = e[13]; e[13] = tmp;
+      tmp = e[7];
+      e[7] = e[13];
+      e[13] = tmp;
       // Row 2, Col 3 <-> Row 3, Col 2
-      tmp = e[11]; e[11] = e[14]; e[14] = tmp;
+      tmp = e[11];
+      e[11] = e[14];
+      e[14] = tmp;
       return this;
     }
 
-    public setPerspective(fovY: number, aspect: number, near: number, far: number): Mat4 {
+    public setPerspective(
+      fovY: number,
+      aspect: number,
+      near: number,
+      far: number,
+    ): Mat4 {
       const e = this.e;
       const f = 1 / Math.tan(fovY / 2);
       e[0] = f / aspect;
@@ -1137,7 +1372,14 @@ namespace C3D {
       return this;
     }
 
-    public setOrthographic(l: number, r: number, b: number, t: number, near: number, far: number): Mat4 {
+    public setOrthographic(
+      l: number,
+      r: number,
+      b: number,
+      t: number,
+      near: number,
+      far: number,
+    ): Mat4 {
       const e = this.e;
       e[0] = 2 / (r - l);
       e[1] = e[2] = e[3] = e[4] = 0;
@@ -1154,9 +1396,15 @@ namespace C3D {
 
     public extractNormalMat(out: Mat3): Mat3 {
       // Extract top-left 3x3 columns
-      const a00 = this.e[0], a01 = this.e[1], a02 = this.e[2];
-      const a10 = this.e[4], a11 = this.e[5], a12 = this.e[6];
-      const a20 = this.e[8], a21 = this.e[9], a22 = this.e[10];
+      const a00 = this.e[0],
+        a01 = this.e[1],
+        a02 = this.e[2];
+      const a10 = this.e[4],
+        a11 = this.e[5],
+        a12 = this.e[6];
+      const a20 = this.e[8],
+        a21 = this.e[9],
+        a22 = this.e[10];
 
       // Calculate squared column lengths to check for uniform scaling
       const sx2 = a00 * a00 + a01 * a01 + a02 * a02;
@@ -1166,13 +1414,22 @@ namespace C3D {
       const outE = out.e;
 
       // Check if scales are uniform (sx² ≈ sy² ≈ sz²)
-      if (Math.abs(sx2 - sy2) < 1e-12 * sx2 && Math.abs(sy2 - sz2) < 1e-12 * sy2) {
+      if (
+        Math.abs(sx2 - sy2) < 1e-12 * sx2 &&
+        Math.abs(sy2 - sz2) < 1e-12 * sy2
+      ) {
         // Fast path: normal matrix for uniform scale s is R / s, not R.
         // column = s * R_column, so column / s^2 = R_column / s. No sqrt needed.
         const invScaleSq = sx2 > 0 ? 1.0 / sx2 : 1.0;
-        outE[0] = a00 * invScaleSq; outE[1] = a01 * invScaleSq; outE[2] = a02 * invScaleSq;
-        outE[3] = a10 * invScaleSq; outE[4] = a11 * invScaleSq; outE[5] = a12 * invScaleSq;
-        outE[6] = a20 * invScaleSq; outE[7] = a21 * invScaleSq; outE[8] = a22 * invScaleSq;
+        outE[0] = a00 * invScaleSq;
+        outE[1] = a01 * invScaleSq;
+        outE[2] = a02 * invScaleSq;
+        outE[3] = a10 * invScaleSq;
+        outE[4] = a11 * invScaleSq;
+        outE[5] = a12 * invScaleSq;
+        outE[6] = a20 * invScaleSq;
+        outE[7] = a21 * invScaleSq;
+        outE[8] = a22 * invScaleSq;
         return out;
       }
 
@@ -1199,29 +1456,54 @@ namespace C3D {
       det = 1.0 / det;
 
       // Transposed-inverse matrix output
-      outE[0] = b00 * det; outE[1] = b01 * det; outE[2] = b02 * det;
-      outE[3] = b10 * det; outE[4] = b11 * det; outE[5] = b12 * det;
-      outE[6] = b20 * det; outE[7] = b21 * det; outE[8] = b22 * det;
+      outE[0] = b00 * det;
+      outE[1] = b01 * det;
+      outE[2] = b02 * det;
+      outE[3] = b10 * det;
+      outE[4] = b11 * det;
+      outE[5] = b12 * det;
+      outE[6] = b20 * det;
+      outE[7] = b21 * det;
+      outE[8] = b22 * det;
 
       return out;
     }
 
     public extractFrustumPlanes(out: Frustum): Frustum {
       const e = this.e;
-      const r0x = e[0], r0y = e[4], r0z = e[8], r0w = e[12];
-      const r1x = e[1], r1y = e[5], r1z = e[9], r1w = e[13];
-      const r2x = e[2], r2y = e[6], r2z = e[10], r2w = e[14];
-      const r3x = e[3], r3y = e[7], r3z = e[11], r3w = e[15];
-      this._putPlane(out, 0, r3x + r0x, r3y + r0y, r3z + r0z, r3w + r0w);  // left
-      this._putPlane(out, 4, r3x - r0x, r3y - r0y, r3z - r0z, r3w - r0w);  // right
-      this._putPlane(out, 8, r3x + r1x, r3y + r1y, r3z + r1z, r3w + r1w);  // bottom
-      this._putPlane(out, 12, r3x - r1x, r3y - r1y, r3z - r1z, r3w - r1w);  // top
-      this._putPlane(out, 16, r3x + r2x, r3y + r2y, r3z + r2z, r3w + r2w);  // near
-      this._putPlane(out, 20, r3x - r2x, r3y - r2y, r3z - r2z, r3w - r2w);  // far
+      const r0x = e[0],
+        r0y = e[4],
+        r0z = e[8],
+        r0w = e[12];
+      const r1x = e[1],
+        r1y = e[5],
+        r1z = e[9],
+        r1w = e[13];
+      const r2x = e[2],
+        r2y = e[6],
+        r2z = e[10],
+        r2w = e[14];
+      const r3x = e[3],
+        r3y = e[7],
+        r3z = e[11],
+        r3w = e[15];
+      this._putPlane(out, 0, r3x + r0x, r3y + r0y, r3z + r0z, r3w + r0w); // left
+      this._putPlane(out, 4, r3x - r0x, r3y - r0y, r3z - r0z, r3w - r0w); // right
+      this._putPlane(out, 8, r3x + r1x, r3y + r1y, r3z + r1z, r3w + r1w); // bottom
+      this._putPlane(out, 12, r3x - r1x, r3y - r1y, r3z - r1z, r3w - r1w); // top
+      this._putPlane(out, 16, r3x + r2x, r3y + r2y, r3z + r2z, r3w + r2w); // near
+      this._putPlane(out, 20, r3x - r2x, r3y - r2y, r3z - r2z, r3w - r2w); // far
       return out;
     }
 
-    private _putPlane(frustum: Frustum, startIndex: number, a: number, b: number, c: number, d: number): void {
+    private _putPlane(
+      frustum: Frustum,
+      startIndex: number,
+      a: number,
+      b: number,
+      c: number,
+      d: number,
+    ): void {
       const inv = 1 / Math.sqrt(a * a + b * b + c * c);
       const out = frustum.p;
       out[startIndex] = a * inv;
@@ -1235,7 +1517,7 @@ namespace C3D {
       const x = e[0] * e[0] + e[1] * e[1] + e[2] * e[2];
       const y = e[4] * e[4] + e[5] * e[5] + e[6] * e[6];
       const z = e[8] * e[8] + e[9] * e[9] + e[10] * e[10];
-      const m = x > y ? (x > z ? x : z) : (y > z ? y : z);
+      const m = x > y ? (x > z ? x : z) : y > z ? y : z;
       return Math.sqrt(m);
     }
 
@@ -1265,7 +1547,7 @@ namespace C3D {
 
   // tiny mat3 class just to store info for light normals
   export class Mat3 {
-    public e: number[];  // 9, column-major
+    public e: number[]; // 9, column-major
 
     constructor() {
       this.e = [1, 0, 0, 0, 1, 0, 0, 0, 1];

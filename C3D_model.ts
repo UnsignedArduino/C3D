@@ -17,7 +17,11 @@ namespace C3D {
     // only read, do not overwrite, not a getter for perf
     public boundingRadius: number;
 
-    public constructor(positions: number[], indices: number[], uvs: number[] = null) {
+    public constructor(
+      positions: number[],
+      indices: number[],
+      uvs: number[] = null,
+    ) {
       this.positions = positions;
       this.indices = indices;
       this.uvs = uvs;
@@ -84,7 +88,7 @@ namespace C3D {
       const vertCount = (p.length / 3) | 0;
       const hasUvs = uv != null && uv.length >= vertCount * 2;
       // slack so exactly coplanar faces always count despite float error
-      const cosLimit = Math.cos(smoothAngle * Math.PI / 180) - 1e-6;
+      const cosLimit = Math.cos((smoothAngle * Math.PI) / 180) - 1e-6;
 
       // group vertices by position, rounded so float noise from builders
       // still lands in the same group
@@ -92,7 +96,12 @@ namespace C3D {
       const groupOfKey: { [key: string]: number } = {};
       let groupCount = 0;
       for (let v = 0; v < vertCount; v++) {
-        const key = Math.round(p[v * 3] * 1e4) + "," + Math.round(p[v * 3 + 1] * 1e4) + "," + Math.round(p[v * 3 + 2] * 1e4);
+        const key =
+          Math.round(p[v * 3] * 1e4) +
+          "," +
+          Math.round(p[v * 3 + 1] * 1e4) +
+          "," +
+          Math.round(p[v * 3 + 2] * 1e4);
         let g = groupOfKey[key];
         if (g === undefined) {
           g = groupCount;
@@ -148,7 +157,10 @@ namespace C3D {
           let sz = 0;
           for (let k = 0; k < list.length; k++) {
             const o = list[k];
-            const dot = fn[t * 3] * fn[o * 3] + fn[t * 3 + 1] * fn[o * 3 + 1] + fn[t * 3 + 2] * fn[o * 3 + 2];
+            const dot =
+              fn[t * 3] * fn[o * 3] +
+              fn[t * 3 + 1] * fn[o * 3 + 1] +
+              fn[t * 3 + 2] * fn[o * 3 + 2];
             if (o == t || dot >= cosLimit) {
               sx += fn[o * 3] * area[o];
               sy += fn[o * 3 + 1] * area[o];
@@ -168,8 +180,13 @@ namespace C3D {
           const vs = variants[g];
           let found = -1;
           for (let k = 0; k < vs.length; k += 6) {
-            if (Math.abs(vs[k + 1] - sx) < 1e-5 && Math.abs(vs[k + 2] - sy) < 1e-5 && Math.abs(vs[k + 3] - sz) < 1e-5
-              && Math.abs(vs[k + 4] - cu) < 1e-6 && Math.abs(vs[k + 5] - cv) < 1e-6) {
+            if (
+              Math.abs(vs[k + 1] - sx) < 1e-5 &&
+              Math.abs(vs[k + 2] - sy) < 1e-5 &&
+              Math.abs(vs[k + 3] - sz) < 1e-5 &&
+              Math.abs(vs[k + 4] - cu) < 1e-6 &&
+              Math.abs(vs[k + 5] - cv) < 1e-6
+            ) {
               found = vs[k];
               break;
             }
@@ -229,15 +246,15 @@ namespace C3D {
   }
 
   export enum CullMode {
-    Back,  // removes triangles that face away from camera, used most
+    Back, // removes triangles that face away from camera, used most
     Front, // ex. if you are inside a room which is a box with a texture, render inner faces
-    None // surfaces, not models like a plane, leaf, flag, etc.
+    None, // surfaces, not models like a plane, leaf, flag, etc.
   }
 
   export class SingleColorMaterial extends Material {
     public color: number;
 
-    public constructor (color: number, cull: CullMode = CullMode.Back) {
+    public constructor(color: number, cull: CullMode = CullMode.Back) {
       super();
       this.color = color;
       this.cull = cull;

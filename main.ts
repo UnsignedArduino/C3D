@@ -7,23 +7,69 @@ game.stats = true;
 
 // 8 unique corners, 3 numbers each
 const CUBE_POSITIONS = [
-  -1, -1, -1,  // 0  back  bottom left
-  1, -1, -1,   // 1  back  bottom right
-  1, 1, -1,    // 2  back  top    right
-  -1, 1, -1,   // 3  back  top    left
-  -1, -1, 1,   // 4  front bottom left
-  1, -1, 1,    // 5  front bottom right
-  1, 1, 1,     // 6  front top    right
-  -1, 1, 1     // 7  front top    left
+  -1,
+  -1,
+  -1, // 0  back  bottom left
+  1,
+  -1,
+  -1, // 1  back  bottom right
+  1,
+  1,
+  -1, // 2  back  top    right
+  -1,
+  1,
+  -1, // 3  back  top    left
+  -1,
+  -1,
+  1, // 4  front bottom left
+  1,
+  -1,
+  1, // 5  front bottom right
+  1,
+  1,
+  1, // 6  front top    right
+  -1,
+  1,
+  1, // 7  front top    left
 ];
 // 12 triangles, 3 indices each, CCW from outside
 const CUBE_INDICES = [
-  4, 5, 6, 4, 6, 7,  // front  (+Z)
-  0, 3, 2, 0, 2, 1,  // back   (-Z)
-  0, 4, 7, 0, 7, 3,  // left   (-X)
-  1, 2, 6, 1, 6, 5,  // right  (+X)
-  3, 7, 6, 3, 6, 2,  // top    (+Y)
-  0, 1, 5, 0, 5, 4   // bottom (-Y)
+  4,
+  5,
+  6,
+  4,
+  6,
+  7, // front  (+Z)
+  0,
+  3,
+  2,
+  0,
+  2,
+  1, // back   (-Z)
+  0,
+  4,
+  7,
+  0,
+  7,
+  3, // left   (-X)
+  1,
+  2,
+  6,
+  1,
+  6,
+  5, // right  (+X)
+  3,
+  7,
+  6,
+  3,
+  6,
+  2, // top    (+Y)
+  0,
+  1,
+  5,
+  0,
+  5,
+  4, // bottom (-Y)
 ];
 // one palette index per triangle
 const CUBE_COLORS = [2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7];
@@ -47,9 +93,9 @@ for (let i = 0; i < CUBE_AMOUNT; i++) {
     randint(-500, 500) / 100,
   );
   cubeModel.rotation.setFromEuler(
-      randint(1, 628) / 100,
-      randint(1, 628) / 100,
-      randint(1, 628) / 100
+    randint(1, 628) / 100,
+    randint(1, 628) / 100,
+    randint(1, 628) / 100,
   );
   world.addChild(cubeModel);
 }
@@ -64,9 +110,9 @@ const renderer = new C3D.Renderer(picture);
 // fly camera: p1 moves (up/down = forward/back, left/right = strafe,
 // A/B = rise/fall),
 // p2 looks (up/down = pitch, left/right = yaw)
-const CAMERA_MOVE_SPEED = 3;  // units per second
-const CAMERA_TURN_SPEED = Math.PI / 2;  // radians per second
-const CAMERA_MAX_PITCH = Math.PI / 2 - 0.01;  // stop just short of straight up/down
+const CAMERA_MOVE_SPEED = 3; // units per second
+const CAMERA_TURN_SPEED = Math.PI / 2; // radians per second
+const CAMERA_MAX_PITCH = Math.PI / 2 - 0.01; // stop just short of straight up/down
 let cameraYaw = 0;
 let cameraPitch = 0;
 
@@ -74,8 +120,12 @@ function updateCamera(dt: number) {
   if (controller.player2.left.isPressed()) cameraYaw += CAMERA_TURN_SPEED * dt;
   if (controller.player2.right.isPressed()) cameraYaw -= CAMERA_TURN_SPEED * dt;
   if (controller.player2.up.isPressed()) cameraPitch += CAMERA_TURN_SPEED * dt;
-  if (controller.player2.down.isPressed()) cameraPitch -= CAMERA_TURN_SPEED * dt;
-  cameraPitch = Math.max(-CAMERA_MAX_PITCH, Math.min(CAMERA_MAX_PITCH, cameraPitch));
+  if (controller.player2.down.isPressed())
+    cameraPitch -= CAMERA_TURN_SPEED * dt;
+  cameraPitch = Math.max(
+    -CAMERA_MAX_PITCH,
+    Math.min(CAMERA_MAX_PITCH, cameraPitch),
+  );
   // YXZ = yaw about world Y, then pitch about the local X, no roll
   camera.rotation.setFromEuler(cameraPitch, cameraYaw, 0);
 
@@ -106,17 +156,17 @@ game.onUpdate(() => {
   // old Transform built R = Ry * Rx * Rz, which is EulerOrder.YXZ (the default)
   // const r = game.runtime() / 8000 * Math.PI;
   // cube1.rotation.setFromEuler(r, r, r);
-  for (let i = 0; i < world.children.length; i ++) {
+  for (let i = 0; i < world.children.length; i++) {
     const m = world.children[i];
     if (m == camera) {
       continue;
     }
-    let r = game.runtime() / 1000 * Math.PI;
+    let r = (game.runtime() / 1000) * Math.PI;
     if (i % 3 == 0) {
       r /= 4;
     } else if (i % 3 == 1) {
       r /= 2;
-    } else /* if (i % 3 == 2) */ {
+    } /* if (i % 3 == 2) */ else {
       r /= 1;
     }
     m.rotation.setFromEuler(r, r / 2, r / 4);
@@ -150,21 +200,26 @@ game.onUpdate(() => {
 // every triangle must land in exactly one bucket at each stage, see the comment
 // on RendererStats; a mismatch means classification or the clipper fan is off
 function checkTriangleStats(st: C3D.RendererStats) {
-  const sorted = st.trianglesTrivialReject + st.trianglesTrivialAccept + st.trianglesClipped;
+  const sorted =
+    st.trianglesTrivialReject + st.trianglesTrivialAccept + st.trianglesClipped;
   if (st.trianglesInput != sorted) {
-    console.log(`stats: input ${st.trianglesInput} != reject+accept+clipped ${sorted}`);
+    console.log(
+      `stats: input ${st.trianglesInput} != reject+accept+clipped ${sorted}`,
+    );
   }
   const toRaster = st.trianglesTrivialAccept + st.trianglesClipOutput;
   const drawnOrCulled = st.trianglesCulled + st.trianglesRasterized;
   if (toRaster != drawnOrCulled) {
-    console.log(`stats: accept+clipOutput ${toRaster} != culled+rasterized ${drawnOrCulled}`);
+    console.log(
+      `stats: accept+clipOutput ${toRaster} != culled+rasterized ${drawnOrCulled}`,
+    );
   }
 }
 
 function convertStatTimingsToMs(st: C3D.RendererStats) {
   const convert = (t: number): number => {
     return Math.roundWithPrecision(t / 1000, 3);
-  }
+  };
 
   st.timeElapsed = convert(st.timeElapsed);
   st.timeModelCollect = convert(st.timeModelCollect);

@@ -9,10 +9,21 @@ namespace C3D {
       this.p.fill(0);
     }
 
-    public sphereInFrustum(cx: number, cy: number, cz: number, r: number): boolean {
+    public sphereInFrustum(
+      cx: number,
+      cy: number,
+      cz: number,
+      r: number,
+    ): boolean {
       const planes = this.p;
       for (let p = 0; p < 24; p += 4) {
-        if (planes[p] * cx + planes[p + 1] * cy + planes[p + 2] * cz + planes[p + 3] < -r) {
+        if (
+          planes[p] * cx +
+            planes[p + 1] * cy +
+            planes[p + 2] * cz +
+            planes[p + 3] <
+          -r
+        ) {
           return false;
         }
       }
@@ -62,9 +73,14 @@ namespace C3D {
     public updateMatrices(viewportWidth: number, viewportHeight: number): void {
       this.viewportWidth = viewportWidth;
       this.viewportHeight = viewportHeight;
-      this.updateProjection(viewportHeight !== 0 ? viewportWidth / viewportHeight : 1);
+      this.updateProjection(
+        viewportHeight !== 0 ? viewportWidth / viewportHeight : 1,
+      );
       this.updateView();
-      this.viewProjectionMatrix.multiplyAWithB(this.projectionMatrix, this.viewMatrix);
+      this.viewProjectionMatrix.multiplyAWithB(
+        this.projectionMatrix,
+        this.viewMatrix,
+      );
       this.viewProjectionMatrix.extractFrustumPlanes(this.frustum);
     }
 
@@ -78,33 +94,55 @@ namespace C3D {
     protected updateView(): void {
       const we = this.worldMatrix.e;
       // column 0 is right, column 1 is up, column 2 is backward (camera looks down -z)
-      let m00 = we[0], m01 = we[1], m02 = we[2];
-      let m10 = we[4], m11 = we[5], m12 = we[6];
-      let m20 = we[8], m21 = we[9], m22 = we[10];
-      const tx = we[12], ty = we[13], tz = we[14];
+      let m00 = we[0],
+        m01 = we[1],
+        m02 = we[2];
+      let m10 = we[4],
+        m11 = we[5],
+        m12 = we[6];
+      let m20 = we[8],
+        m21 = we[9],
+        m22 = we[10];
+      const tx = we[12],
+        ty = we[13],
+        tz = we[14];
 
       let l = Math.sqrt(m00 * m00 + m01 * m01 + m02 * m02);
       if (l > 0) {
         l = 1 / l;
-        m00 *= l; m01 *= l; m02 *= l;
+        m00 *= l;
+        m01 *= l;
+        m02 *= l;
       }
       l = Math.sqrt(m10 * m10 + m11 * m11 + m12 * m12);
       if (l > 0) {
         l = 1 / l;
-        m10 *= l; m11 *= l; m12 *= l;
+        m10 *= l;
+        m11 *= l;
+        m12 *= l;
       }
       l = Math.sqrt(m20 * m20 + m21 * m21 + m22 * m22);
       if (l > 0) {
         l = 1 / l;
-        m20 *= l; m21 *= l; m22 *= l;
+        m20 *= l;
+        m21 *= l;
+        m22 *= l;
       }
 
       // rotation transposed, translation becomes -transpose(R) * t
       const e = this.viewMatrix.e;
-      e[0] = m00; e[4] = m01; e[8] = m02;
-      e[1] = m10; e[5] = m11; e[9] = m12;
-      e[2] = m20; e[6] = m21; e[10] = m22;
-      e[3] = 0; e[7] = 0; e[11] = 0;
+      e[0] = m00;
+      e[4] = m01;
+      e[8] = m02;
+      e[1] = m10;
+      e[5] = m11;
+      e[9] = m12;
+      e[2] = m20;
+      e[6] = m21;
+      e[10] = m22;
+      e[3] = 0;
+      e[7] = 0;
+      e[11] = 0;
       e[12] = -(m00 * tx + m01 * ty + m02 * tz);
       e[13] = -(m10 * tx + m11 * ty + m12 * tz);
       e[14] = -(m20 * tx + m21 * ty + m22 * tz);
@@ -116,7 +154,9 @@ namespace C3D {
     // near/far or behind the camera, so test it before trusting out.x / out.y
     public project(worldPos: Vec3, out: Vec3): Vec3 {
       const e = this.viewProjectionMatrix.e;
-      const x = worldPos.x, y = worldPos.y, z = worldPos.z;
+      const x = worldPos.x,
+        y = worldPos.y,
+        z = worldPos.z;
       const w = e[3] * x + e[7] * y + e[11] * z + e[15];
       if (w === 0) {
         // exactly on the eye plane, nothing sensible to divide by. z of 2 reads as
@@ -139,7 +179,12 @@ namespace C3D {
     // a screen pick becomes a ray with two calls: unproject(nx, ny, -1, a) for the
     // origin and unproject(nx, ny, 1, b) for a point on it, direction is b - a.
     // inverts the full view projection every call, so keep it out of loops
-    public unproject(ndcX: number, ndcY: number, ndcZ: number, out: Vec3): Vec3 {
+    public unproject(
+      ndcX: number,
+      ndcY: number,
+      ndcZ: number,
+      out: Vec3,
+    ): Vec3 {
       if (!this._invTmp) this._invTmp = new Mat4();
       this._invTmp.copy(this.viewProjectionMatrix).invert();
       out.set(ndcX, ndcY, ndcZ);
@@ -149,15 +194,19 @@ namespace C3D {
   }
 
   export class PerspectiveCamera extends Camera {
-    public fovY: number;  // radians
+    public fovY: number; // radians
     // 0 means "use the render target's aspect", which is the normal case and the
     // one that keeps the viewport as the single source of truth. set it non-zero
     // only to pin a shape deliberately, e.g. a square minimap camera
     public aspect: number;
 
-    public constructor(fovDegrees: number = 70, near: number = 0.1, far: number = 100) {
+    public constructor(
+      fovDegrees: number = 70,
+      near: number = 0.1,
+      far: number = 100,
+    ) {
       super(near, far);
-      this.fovY = fovDegrees * Math.PI / 180;
+      this.fovY = (fovDegrees * Math.PI) / 180;
       this.aspect = 0;
       this.name = "PerspectiveCamera";
     }
@@ -167,12 +216,18 @@ namespace C3D {
     // 1 before the first updateMatrices, so fovX is never a divide by zero
     public getAspect(): number {
       if (this.aspect > 0) return this.aspect;
-      if (this.viewportHeight !== 0) return this.viewportWidth / this.viewportHeight;
+      if (this.viewportHeight !== 0)
+        return this.viewportWidth / this.viewportHeight;
       return 1;
     }
 
     public updateProjection(aspect: number): void {
-      this.projectionMatrix.setPerspective(this.fovY, this.aspect > 0 ? this.aspect : aspect, this.near, this.far);
+      this.projectionMatrix.setPerspective(
+        this.fovY,
+        this.aspect > 0 ? this.aspect : aspect,
+        this.near,
+        this.far,
+      );
     }
 
     // horizontal fov, in radians, derived from fovY and the current aspect — the
@@ -193,7 +248,9 @@ namespace C3D {
     // 35mm full frame: a 24mm tall gate, so a 50mm lens lands at fovY ~= 27 deg
     // and the numbers match what a camera app would show. vertical gate, not
     // three.js's horizontal filmGauge, because fovY is what this class stores
-    private static get _filmHeightMM(): number { return 24; }
+    private static get _filmHeightMM(): number {
+      return 24;
+    }
 
     public setFocalLength(mm: number): void {
       this.fovY = 2 * Math.atan(PerspectiveCamera._filmHeightMM / (2 * mm));
@@ -217,7 +274,11 @@ namespace C3D {
     // near defaults negative because ortho has no eye point to divide by: the
     // volume is a box, so geometry behind the camera's origin is legitimately
     // visible and -100..100 is the usual "just show me everything" slab
-    public constructor(height: number = 10, near: number = -100, far: number = 100) {
+    public constructor(
+      height: number = 10,
+      near: number = -100,
+      far: number = 100,
+    ) {
       super(near, far);
       this.height = height;
       this.aspect = 0;
@@ -229,7 +290,8 @@ namespace C3D {
     // 1 before the first updateMatrices, so the horizontal bounds are never NaN
     public getAspect(): number {
       if (this.aspect > 0) return this.aspect;
-      if (this.viewportHeight !== 0) return this.viewportWidth / this.viewportHeight;
+      if (this.viewportHeight !== 0)
+        return this.viewportWidth / this.viewportHeight;
       return 1;
     }
 
@@ -245,21 +307,33 @@ namespace C3D {
     // would have to decide whether to move height or aspect, and both answers are
     // surprising. the box is always centred on the camera — an off-centre volume
     // (a shadow map fitted to a light's cascade, say) wants setOrthographic directly
-    public get top(): number { return this.height * 0.5; }
+    public get top(): number {
+      return this.height * 0.5;
+    }
 
-    public get bottom(): number { return -this.height * 0.5; }
+    public get bottom(): number {
+      return -this.height * 0.5;
+    }
 
-    public get right(): number { return this.height * 0.5 * this.getAspect(); }
+    public get right(): number {
+      return this.height * 0.5 * this.getAspect();
+    }
 
-    public get left(): number { return -this.height * 0.5 * this.getAspect(); }
+    public get left(): number {
+      return -this.height * 0.5 * this.getAspect();
+    }
 
     // world units of horizontal view, the counterpart to PerspectiveCamera.fovX
     // and asymmetric in the same way: there is no storage behind it, so an aspect
     // change preserves height, not width. writing it before the first
     // updateMatrices on a camera with aspect 0 bakes a square-viewport assumption
-    public get width(): number { return this.height * this.getAspect(); }
+    public get width(): number {
+      return this.height * this.getAspect();
+    }
 
-    public set width(v: number) { this.height = v / this.getAspect(); }
+    public set width(v: number) {
+      this.height = v / this.getAspect();
+    }
 
     // fit the vertical view to a world-space sphere, for a "frame this object"
     // shot or a level-select orbit. margin is a multiplier, 1.1 leaves 10% air.
