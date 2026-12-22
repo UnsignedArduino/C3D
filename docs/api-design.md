@@ -21,7 +21,8 @@ up:
 | Cameras: `Camera`, `PerspectiveCamera`, `OrthographicCamera`, `Frustum` | `C3D_camera.ts` | Done |
 | Geometry and materials: `Mesh`, `Material`, `CullMode`, `SingleColorMaterial`, `FaceColorMaterial`, `TextureMaterial`, `Model` | `C3D_model.ts` | Core done, including `Mesh.box`. The other mesh builders and `fromOBJ` not yet |
 | Scene, renderer: `Scene`, `Renderer`, `RendererStats` | `C3D_renderer.ts` | Core done, unlit: transform, near/far/side clipping, per-model frustum culling, back/front-face culling, float z-buffer, single and per-face colour, stats. Not yet: `TextureMaterial` path, `wireframe`, `collectStats` gating, `backgroundImage`, removing the per-frame allocations in scene traversal and the clipper |
-| Lights, raycasting | — | Not started |
+| Lights, shadows, fog | — | Designed (§7), not started |
+| Raycasting | — | Not started |
 | Arcade integration, blocks | — | Not started |
 
 The old renderer in [old_main.ts](old_main.ts) is reference material only. The new renderer in
@@ -162,7 +163,7 @@ How it works:
   recomposed. `_worldDirty` means the parent changed, so only the world multiply needs to run again.
   When the root of a deep hierarchy moves, nothing below it gets recomposed. The flags are public
   fields rather than a `_markDirty()` method because a field write costs ~0.3 ns and a call costs
-  ~45 ns.
+  ~45 ns. Shadow maps (§7) read the same flags to decide whether they need re-rendering.
 - **Reparenting while keeping the world transform** brings both ancestor chains up to date first.
   `_updateWorldUpward` does this, and it deliberately leaves the dirty flags alone so the next frame's
   update still runs normally. It then decomposes `inverse(parentWorld) · world` back into TRS.
@@ -238,12 +239,13 @@ Object3D            also used directly as an empty pivot / mount point
 │   └── OrthographicCamera
 ├── Light
 │   ├── DirectionalLight
+│   ├── SpotLight
 │   └── PointLight
 └── Scene           the root
 ```
 
 Parenting gives you useful behaviour with no extra code. A camera under a model is a chase cam, a
-point light under a model is a torch, and a chain of plain `Object3D`s is a limb.
+point or spot light under a model is a torch, and a chain of plain `Object3D`s is a limb.
 
 ---
 
@@ -320,6 +322,8 @@ Decisions:
   *vertical* film gate (35 mm full frame), so a 50 mm lens gives ~27° vertically.
 - **`updateProjection` is a concrete method** that throws in the base class (abstract methods crash
   the compiler, §1).
+- **Shadow cameras are ordinary cameras** (§7). Each shadow owns one with `matrixAutoUpdate = false`
+  and reuses `updateMatrices` and `frustum` unchanged.
 
 **Caveat:** if `aspect` is 0, `getAspect()` returns 1 until the first `updateMatrices`. Reading
 `fovX` or `width` before then assumes a square viewport, and *writing* them stores the wrong
@@ -359,6 +363,12 @@ _faceBuf: number[]     source face index per output triangle
 _zBuf: Buffer          fixed-point depth; clearing it is one fill()
 _frameBuf: Buffer      column-major (x * 120 + y); one setRows to the screen per frame
 _light*: number[]      lights flattened once per frame (§7)
+
+// only allocated while at least one shadow-casting light is active (§7)
+_baseBuf: Buffer       palette colour before shading, per pixel, column-major like _frameBuf
+_levelBuf: Buffer      unshadowed level U per pixel, fixed point (level × 16), unclamped
+_contribBuf: Buffer    one plane per shadow slot (slot * 19200 + pixel): contribution C_i per pixel
+_shadowMaps: number[][] light-space depth, one per directional/spot light, six per point light
 ```
 
 `Object3D`, `Mat4` and friends show up in the pipeline exactly twice: when `worldMatrix.e` is read
@@ -381,7 +391,10 @@ class Renderer {
     wireframe: boolean = false        // debug
     collectStats: boolean = false
     readonly stats: RendererStats
+    shadows: boolean = true           // master switch for every shadow-casting light (§7)
+    maxShadowLights: number = 4       // shadow slots in the G-buffer; changing it reallocates
     render(scene: Scene, camera: Camera): void
+    drawShadowMap(light: Light, target: Image, x: number, y: number): void   // debug view of a map
 }
 ```
 
@@ -390,7 +403,7 @@ class Renderer {
 ## 6. Geometry and materials (core done)
 
 Everything in this section draws **unlit**. Each face shows its palette colour, or its texture,
-exactly as stored. Lighting is added on top of this in §7.
+exactly as stored. Lighting and shadows are added on top of this in §7.
 
 ```ts
 class Mesh {
@@ -442,6 +455,8 @@ class TextureMaterial extends Material {
 class Model extends Object3D {
     mesh: Mesh
     material: Material
+    castShadow: boolean = true      // drawn into shadow maps (§7)
+    receiveShadow: boolean = true   // darkened by shadows (§7)
     constructor(mesh: Mesh, material: Material = null)   // null = new SingleColorMaterial(1)
 
     // not yet written
@@ -497,6 +512,9 @@ new Model(Mesh.box(), new TextureMaterial(crateImg))     // a texture
 - **A material only says what colour a surface is.** `cull` lives on the base class because every
   material needs it. How a surface reacts to light is one more base-class field, `shading`, added in §7.
   The colour ramps used for shading are global (§7), not per material.
+- **Shadow flags live on the `Model`, not the material.** Whether something casts or receives a
+  shadow is about the object's role in the scene (a skybox, a ground plane), not its colour, and
+  three.js puts them in the same place.
 - **Face colours are appearance, so they live on the material, not the mesh.** A red car and a blue
   car share one mesh and differ only in their `FaceColorMaterial` colour arrays. With the colours on the
   mesh, recolouring would mean cloning the geometry. The cost is that a `FaceColorMaterial` is tied
@@ -528,11 +546,18 @@ new Model(Mesh.box(), new TextureMaterial(crateImg))     // a texture
 
 ---
 
-## 7. Lighting, fog and shadows (planned)
+## 7. Lighting, shadows and fog (planned)
 
 Everything in this section computes one thing: a brightness **level** for each face, vertex or
 pixel. The level selects a row of the shade table, and that row turns the surface's palette colour
-into the colour that gets drawn.
+into the colour that gets drawn. A shadow is the same idea in reverse: it removes one light's share
+of a pixel's level.
+
+Shadows are first class, not an add-on. Any directional, spot or point light can cast them, every
+model casts and receives them by default, and the frame pipeline is shaped around them. This is
+affordable because measured throughput is well above what the per-op tables suggest (the full
+69k-triangle Stanford bunny renders in ~26 ms wall time on a fast laptop), and realistic scenes are
+many low-poly models rather than one dense one.
 
 ### Shade table
 
@@ -559,9 +584,12 @@ class ShadeTable {
 - **Colour 0 stays transparent** and is never shaded.
 - **The renderer reads `table` into a local once per frame**, so a shaded colour costs one buffer
   read.
+- **`levels` is at most 16.** Per-pixel levels are stored as fixed point level × 16 in a byte (see
+  Shadows), so 16 levels with 4 fractional bits fit. The default of 8 leaves 2× headroom for pixels
+  lit past full brightness by several lights.
 
-Flat colours, textures, Gouraud and fog all use this one mechanism. It's a generalized version of
-U3D's `shadeLUT` (see the survey).
+Flat colours, textures, Gouraud, shadows and fog all use this one mechanism. It's a generalized
+version of U3D's `shadeLUT` (see the survey).
 
 ### Shading modes
 
@@ -581,16 +609,19 @@ enum ShadingMode { Unlit, Flat, Gouraud }
 | `Flat` | Once per face, from the face normal | None for a flat colour; one table read per texel |
 | `Gouraud` | Once per vertex, then the level is interpolated across the triangle | One add and one table read |
 
+Shadows add to these costs only when a shadow-casting light is active (see Shadows).
+
 - **`Unlit` is still useful once lights exist**, for skies, glowing objects and anything that
-  should ignore lighting.
+  should ignore lighting. Unlit surfaces are never shadowed.
 - **Gouraud will band hard** when a ramp has only three or four colours. The classic fix is ordered
   dithering: add a 4×4 Bayer offset to the level before the lookup, for one more table read per
-  pixel. Decide on it when Gouraud gets built.
+  pixel. Decide on it when Gouraud gets built. The same dither smooths `PCF2x2` shadow edges.
 - **Phong is not planned.** Per-pixel lighting means interpolating a normal, renormalizing it and
   computing a dot product for every light at every pixel. That costs several times what Gouraud does.
   With only a few colours per ramp, Phong's smoother diffuse shading is barely visible. Its real
   payoff is specular highlights, and those would also need ramps that go brighter than the base
-  colour. Revisit only if highlights are wanted.
+  colour. Revisit only if highlights are wanted. (Per-pixel point-light *falloff* is a cheaper,
+  separate idea; see Open questions.)
 
 ### Lights
 
@@ -598,38 +629,265 @@ enum ShadingMode { Unlit, Flat, Gouraud }
 class Light extends Object3D {
     type: LightType           // an enum field, not a virtual method
     intensity: number = 1     // turn a light off with `visible = false`
+    castShadow: boolean = false
+    readonly shadow: LightShadow   // always present; the map is allocated on the first frame it's needed
 }
-enum LightType { Directional, Point }
+enum LightType { Directional, Spot, Point }
 
-class DirectionalLight extends Light {}   // shines along its local -Z; aim it with lookAt
+class DirectionalLight extends Light {    // shines along its local -Z; aim it with lookAt
+    readonly shadow: DirectionalLightShadow
+}
+class SpotLight extends Light {           // shines along its local -Z
+    range: number = 10        // linear falloff to zero at range
+    angle: number = 0.6       // cone half-angle, radians
+    penumbra: number = 0.2    // fraction of the cone, at its edge, that fades to zero
+    readonly shadow: SpotLightShadow
+}
 class PointLight extends Light {
     range: number = 10        // linear falloff to zero at range
+    readonly shadow: PointLightShadow
 }
 ```
 
 Ambient light is `scene.ambient`, not a light object. It has no position or direction, so there's no
-reason for it to live in the scene graph.
+reason for it to live in the scene graph. Ambient is never shadowed, so it is the floor a shadow
+darkens to.
 
 How lighting runs:
 
 - **Flatten once per frame.** The renderer copies lights into parallel arrays (`_lightType`,
-  `_lightX/Y/Z`, `_lightDirX/Y/Z`, `_lightIntensity`, `_lightRange`). Per-face code then reads plain
-  numbers and switches on an integer. That's why `type` is a field and not an overridden method.
+  `_lightX/Y/Z`, `_lightDirX/Y/Z`, `_lightIntensity`, `_lightRange`, `_lightCosOuter/Inner`,
+  `_lightSlot`). Per-face code then reads plain numbers and switches on an integer. That's why `type`
+  is a field and not an overridden method. `_lightSlot` is the light's shadow slot, or −1.
 - **Light in model space.** For each model, transform each light into the model's local frame once,
   using the inverse world matrix. Lighting a face is then one dot product against the mesh's
   precomputed face normal, with no per-face normal transform and no renormalize. This is exact under
-  uniform scale (divide a point light's range by the scale). A model with non-uniform scale falls
-  back to transforming normals with `extractNormalMat` and renormalizing them.
+  uniform scale (divide a point or spot light's range by the scale). A model with non-uniform scale
+  falls back to transforming normals with `extractNormalMat` and renormalizing them.
 - **Cost.** Ambient is free. A directional light is one dot product per face (Flat) or per vertex
-  (Gouraud). A point light costs about 4–5× a directional one (subtract, length, divide).
-- **Culling.** A point light only affects models whose bounding sphere touches its range sphere.
-  That test is the whole light-culling scheme: there's no per-model ranking and no cap.
+  (Gouraud). A point light costs about 4–5× a directional one (subtract, length, divide). A spot
+  light is a point light plus one more dot product for the cone, with a linear fade between
+  `cos(angle)` and `cos(angle · (1 − penumbra))`.
+- **Culling.** A point or spot light only affects models whose bounding sphere touches its range
+  sphere. That test is the whole light-culling scheme: there's no per-model ranking and no cap on
+  unshadowed lights.
 
-Deferred:
+Deferred: hemisphere ambient (sky and ground levels mixed by `normal.y`, which would be one more
+field on `Scene`).
 
-- `SpotLight` (a cone test on top of a point light).
-- Hemisphere ambient (sky and ground levels mixed by `normal.y`, which would be one more field on
-  `Scene`).
+### Shadows
+
+#### Where the test runs
+
+A per-pixel shadow test can run in one of two places:
+
+- **Forward:** interpolate each shadowed light's light-space coordinates across every triangle and
+  test inside the span loop.
+- **Deferred:** rasterize normally, then run one screen-space pass that rebuilds each visible
+  pixel's position from the z-buffer and tests it against the shadow maps.
+
+C3D does it deferred, for three reasons:
+
+1. **The span loops stay simple.** Forward shadows multiply the specialised loops (Flat, Gouraud,
+   Textured, each × shadowed-light count) and push the raster function toward the ~100-local frame
+   cliff (§1), since each light adds three or four interpolants and a perspective divide.
+2. **Cost scales with screen pixels, not triangles or overdraw.** At 160×120 that is a fixed 19 200
+   tests per light at most. Many low-poly models means many triangles and lots of overdraw, which is
+   exactly where deferred wins.
+3. **It keeps the shade-table model.** Light stays a scalar level; a shadow subtracts one light's
+   share of it.
+
+#### Frame pipeline
+
+When at least one light has `castShadow` set (and `renderer.shadows` is on), a frame runs in three
+stages:
+
+1. **Shadow passes.** For each shadow-casting light whose map is stale, rasterize the models with
+   `castShadow` into its map, depth only: transform, clip, and a z-only span loop, with no materials
+   and no shading. Casters are culled against the light's frustum, not the view's.
+2. **Main pass.** As in §5, except the span loops also write three things per pixel: the base
+   palette colour into `_baseBuf`, the unshadowed level $U$ into `_levelBuf`, and each shadowed
+   light's contribution $C_i$ into its plane of `_contribBuf`. For Flat faces these are constant per
+   face, so each is one `buf.fill` per span. Gouraud interpolates one extra value per shadow slot.
+3. **Resolve pass.** For every pixel: run the shadow tests, compute the final level, shade the base
+   colour through the shade table, and write `_frameBuf`.
+
+With no shadow-casting lights, stages 1 and 3 don't run, the G-buffers aren't allocated, and the main
+pass writes shaded colour straight to `_frameBuf` as before.
+
+#### Level arithmetic
+
+For a pixel with unshadowed level $U$ and shadowed contributions $C_i$, the resolve computes
+
+$$
+L = \operatorname{clamp}\!\Big(U - \sum_i (1 - s_i)\, C_i\Big)
+$$
+
+where $s_i \in [0, 1]$ is the pixel's visibility from light $i$ (0 or 1 for `Hard`, fractional for
+`PCF2x2`), already scaled by `shadow.strength`.
+
+- **$U$ is stored unclamped**, as fixed point level × 16 in a byte. A pixel saturated by two lights
+  still darkens correctly when one of them is blocked. Clamping happens once, in the resolve.
+- **$C_i$ is zero for faces turned away from light $i$, and for pixels out of its range.** The resolve
+  skips light $i$ wherever $C_i = 0$, which on typical scenes is about half the screen for a
+  directional light and most of it for a local one.
+- **Acne mostly hides itself.** Self-shadowing artefacts appear near grazing angles, where $C_i$ is
+  small, so wrongly subtracting it barely changes the level.
+- **`receiveShadow = false`** makes the main pass fold that model's $C_i$ into $U$ and write
+  $C_i = 0$, so the resolve skips its pixels with no extra branch. `Unlit` surfaces behave the same.
+
+#### Rebuilding the pixel position
+
+The z-buffer holds NDC depth. For each shadowed light, fold the pixel→NDC viewport inverse $S^{-1}$,
+the camera's inverse view-projection and the light's view-projection into one matrix, once per frame:
+
+$$
+M = P_L\, V_L\, (P\, V)^{-1}\, S^{-1}, \qquad
+\mathbf{p}_L = M \begin{bmatrix} x \\ y \\ z \\ 1 \end{bmatrix}
+$$
+
+The framebuffer is column-major, so the resolve walks down columns: $x$ is fixed and $y$ steps by 1.
+That splits the product into a per-column constant, a per-pixel step and a per-pixel depth term:
+
+$$
+\mathbf{p}_L = \underbrace{M_{\cdot 0}\,x + M_{\cdot 3}}_{\text{per column}} + M_{\cdot 1}\,y + M_{\cdot 2}\,z
+$$
+
+Per pixel that is 4 adds, 4 multiply-adds, one reciprocal for the divide by $w$, two multiplies to
+get texel coordinates, a `| 0` each, one map read and one compare. Point lights use
+$M = (P\,V)^{-1}\, S^{-1}$ to get the world position, then subtract the light position to pick a cube
+face (below).
+
+#### API
+
+```ts
+class LightShadow {
+    mapSize: number = 128         // texels per side; changing it reallocates on the next frame
+    bias: number = 0.002          // constant depth offset, in light depth units
+    slopeBias: number = 1         // × each caster triangle's depth slope, applied at triangle setup
+    strength: number = 1          // 0..1: the fraction of the light a shadow removes
+    filter: ShadowFilter = ShadowFilter.Hard
+    update: ShadowUpdate = ShadowUpdate.OnChange
+    needsUpdate: boolean = false  // with Manual: re-render once on the next frame
+    readonly camera: Camera       // the light's view; inspect it, don't edit it
+}
+enum ShadowFilter {
+    Hard,     // one tap
+    PCF2x2    // four taps, fractional visibility; pairs with Bayer dithering
+}
+enum ShadowUpdate {
+    EveryFrame,   // always re-render the map
+    OnChange,     // re-render when the light, or any caster in its frustum, moved this frame
+    Manual        // re-render only when needsUpdate is set
+}
+
+class DirectionalLightShadow extends LightShadow {
+    readonly camera: OrthographicCamera
+    fit: ShadowFit = ShadowFit.View
+    distance: number = 30                           // View fit: covers the view camera's near..distance
+    setBounds(center: Vec3, radius: number): void   // sets fit to Fixed
+}
+enum ShadowFit {
+    View,     // follow the view camera; re-renders whenever the camera moves
+    Fixed     // a fixed world-space sphere; re-renders only when a caster or the light moves
+}
+
+class SpotLightShadow extends LightShadow {
+    readonly camera: PerspectiveCamera   // fov from the light's angle, far from its range
+}
+
+class PointLightShadow extends LightShadow {   // a cube map: 6 maps of mapSize²
+    mapSize: number = 64
+    facesPerFrame: number = 6                  // fewer staggers the cube across frames
+}
+```
+
+```ts
+const sun = new DirectionalLight()
+sun.lookAt(new Vec3(-1, -2, -1))
+sun.castShadow = true
+sun.shadow.setBounds(new Vec3(0, 0, 0), 20)   // static level: the map renders once, until something moves
+scene.addChild(sun)
+
+sky.castShadow = false
+sky.receiveShadow = false
+ground.castShadow = false                     // a floor almost never shadows anything
+```
+
+#### Behaviour
+
+- **The names follow three.js:** `light.castShadow`, `light.shadow.*`, and `castShadow` /
+  `receiveShadow` on models. Model defaults are `true` (three.js defaults to `false`), so switching a
+  light's shadow on is enough to see shadows. Opt out for skyboxes and large floors.
+- **The map is allocated lazily**, the first frame a light with `castShadow` is rendered, and freed
+  when `castShadow` goes false. The memory is visible on `mapSize`: a 128² directional or spot map
+  is 16 384 numbers, a 64² point-light cube is 24 576.
+- **A shadow is a camera.** Each shadow owns a camera with `matrixAutoUpdate = false` that copies the
+  light's world matrix, and reuses `updateMatrices` and `frustum` unchanged. Spot shadows take their
+  fov and far plane from the light; point shadows use six 90° cameras.
+- **`View` fit** frames a sphere around the view camera's frustum from `near` to `distance` with
+  `frameSphere`, then snaps the box to the texel grid so edges don't shimmer as the camera moves.
+  The map re-renders whenever the camera moves.
+- **`Fixed` fit** is what makes static scenes cheap. With `OnChange`, the map is only re-rendered
+  when the light moves or a caster inside its frustum has `_localDirty` or `_worldDirty` set
+  this frame (§3).
+- **Bias is per caster triangle.** The depth slope is already known at triangle setup in the shadow
+  pass, so `bias + slopeBias × slope` is added there and costs nothing per texel.
+- **Point lights store per-face view depth**, not distance. The resolve picks the cube face from the
+  largest component of the light-to-pixel vector $\mathbf{v}$ and compares against
+  $\max(|v_x|, |v_y|, |v_z|)$, so no `sqrt` is needed. Each face culls casters to its own 90°
+  frustum within `range`, so all six faces together cost roughly one or two depth-only views of the
+  casters in range.
+- **`facesPerFrame`** spreads a point light's cube across frames: at 2, a full refresh takes three
+  frames. Use it to keep each frame's CPU under the 20 ms yield cliff
+  (simulator-performance.md §3).
+- **Shadow slots.** Each shadow-casting light takes one plane of `_contribBuf`. Past
+  `maxShadowLights`, the shadow lights farthest from the camera render unshadowed that frame.
+  Unshadowed lights have no cap.
+- **Point and spot lights only resolve inside their screen rectangle.** The renderer projects the
+  light's range sphere once per frame and loops the resolve over that rectangle only.
+- **`renderer.drawShadowMap`** draws a light's map, depth mapped to grey, into an image. It's for
+  checking fit and bias, and isn't meant for gameplay.
+
+#### Costs
+
+These are upper bounds from the per-op table (simulator-performance.md §2); the bunny timing suggests
+real numbers are lower.
+
+| Work | Cost |
+|---|---|
+| Directional or spot map, re-rendered | About one depth-only view of the casters in range (128² ≈ the screen's 19 200 pixels) |
+| Point-light cube, all six faces | About one or two depth-only views, since each face culls to its sixth |
+| Resolve, per shadowed light | ≤ ~100 ns × the pixels it touches: ~2 ms full screen, much less after $C_i = 0$ skips and range rectangles |
+| Extra main-pass writes | ~0.8 ns per byte per drawn pixel: base colour, $U$, and one $C_i$ per slot |
+
+The biggest lever is `OnChange` with a `Fixed` fit: with a static sun over static geometry, the map
+costs nothing most frames and only the resolve is paid.
+
+#### Later
+
+- **Static and dynamic caster layers.** Keep a cached map of the casters that haven't moved, copy it
+  each frame, and draw only the movers on top. A caster that moves is demoted to the dynamic layer;
+  the static layer is rebuilt when that happens. This is the big win for "static level, a few moving
+  characters" and needs no API. Copying a 128² map is ~16k reads and writes, or one `buf.write` if
+  maps become `Buffer`s.
+- **Cascades** for large outdoor views. At 160×120, `View` fit with a sensible `distance` is probably
+  enough.
+
+#### Open questions
+
+- **Map format.** `number[]` of floats, `getNumber(UInt16LE)` on a `Buffer`, or two byte buffers.
+  With caching, the format matters as much for the per-frame copy as for the resolve's reads.
+  Measure.
+- **Alpha-tested casters.** Leaves and fences with colour-0 holes need a textured depth loop in the
+  shadow pass. Per material (`castsAlphaShadow`?), or always on for `TextureMaterial`?
+- **Billboards** (§8): cast as a light-facing quad, as a blob shadow, or not at all?
+- **Gouraud with shadows** interpolates one $C_i$ per slot in the span loop. That's fine at one or
+  two slots; count the frame properties at four.
+- **Per-pixel point and spot falloff.** The resolve already rebuilds each pixel's position, so
+  per-pixel distance falloff is cheap. That fixes the low-poly problem of a torch lighting an entire
+  large wall evenly. It needs a normal per pixel (a face-ID or encoded-normal byte in the G-buffer),
+  so it's a follow-up, not part of the first version.
 
 ### Fog
 
@@ -642,7 +900,8 @@ class Fog {
 ```
 
 - **Fog turns depth into a fog level** per face (per vertex for Gouraud). It's nearly free, and it
-  hides the far plane.
+  hides the far plane. When the resolve pass is running for shadows, fog moves there and becomes
+  per pixel, since the resolve already reads each pixel's depth.
 - **Without a table of its own, fog just lowers the light level**, so distant things fade to black
   through the same ramps as lighting. This needs no extra setup and suits dark scenes.
 - **For coloured fog, give it its own `ShadeTable`** whose ramps start at the fog colour. For example,
@@ -650,30 +909,8 @@ class Fog {
   fogged.
 - **Fog adds little per-face work.** A flat face looks up both tables once. A textured face combines
   the two into one 16-byte table per face.
-
-### Shadows (deferred)
-
-Shadows aren't planned for the first renderer. If they get built, these decisions from earlier design
-work still hold:
-
-- **Opt in per light, by allocating.** `light.enableShadow(mapSize)` allocates the map and returns
-  the shadow's settings. The map memory is the real cost (32 KB for a 128² directional map), so the
-  allocation should be a visible call.
-- **A shadow is a camera.** Each shadow owns an orthographic or perspective camera with
-  `matrixAutoUpdate = false` that copies the light's world matrix, and it reuses `updateMatrices` and
-  `frustum` unchanged.
-- **Directional first.** Fit the box around the view camera with `frameSphere` and snap it to the
-  texel grid so edges don't shimmer. Cull casters against the light's frustum, not the view's.
-- **Shadows are per light**, not a global darken. A shadowed pixel loses only that light's
-  contribution before its level is computed. This happens without a branch, using the depth
-  comparison's sign bit: `base + (c & ~(d >> 31))`.
-- **The cheapest version** handles one directional light as a post-pass over the z-buffer through a
-  darken table. Its cost scales with screen pixels, not triangle count, but it's wrong under any other
-  light.
-- **Point-light cube maps** take six passes per refresh and are probably never affordable.
-
-Open question: reading a 16-bit depth map hasn't been measured (`getNumber(UInt16LE)` vs a
-`number[]` vs two byte buffers).
+- **Fog applies after shadows**, so a shadowed pixel in the distance fades toward the fog colour like
+  any other.
 
 ---
 
@@ -706,7 +943,7 @@ function raycast(root: Object3D, origin: Vec3, dir: Vec3, maxDistance: number, o
 - **`Engine.start`** hooks `game.onUpdate`, then runs `updateWorldMatrix`, `camera.updateMatrices`
   and `render` into the screen image every frame. The manual path stays available.
 - **`Billboard`** earns its place because every extension in the survey ended up needing one. Size
-  comes from the normal `scale`.
+  comes from the normal `scale`. Whether it casts shadows is open (§7).
 - **`raycast`** returns only the nearest hit, written into `out`; it returns `false` on a miss and
   allocates nothing. It tests bounding spheres first, then triangles. That covers picking (feed it a
   ray from `unproject`), line-of-sight checks and ground snapping.
@@ -732,7 +969,7 @@ labels. Design this layer before the core API settles.
   return R, or make sure every caller renormalizes.
 - **`OrthographicCamera.frameSphere` only sets `height`.** On a viewport taller than it is wide, the
   sphere can get clipped horizontally, which contradicts the method's comment. It doesn't happen at
-  160×120.
+  160×120, but shadow maps are square, so check it before directional shadow fitting relies on it.
 - **`_setParent` silently does nothing when a reparent would create a cycle** (the `throw`s are
   commented out). That is easy to miss while debugging.
 - **Scratch objects are per instance and created lazily** (`Quat._aTemp/_xTemp/_yTemp/_zTemp/_mTemp`,
@@ -756,15 +993,19 @@ labels. Design this layer before the core API settles.
    z-buffer and per-model frustum culling. Unlit only (§6).
 3. `ShadeTable` with the default ramps, `scene.ambient`, `DirectionalLight` and `Flat` shading
    (§7). One dot product per face gives most of the visual payoff.
-4. The other mesh builders and Gouraud shading.
-5. UVs in the vertex stride and the textured rasterizer path (`TextureMaterial` itself exists).
+4. Directional shadows: the depth-only shadow pass, the G-buffers, the resolve pass, `Hard` filter,
+   both fits and `OnChange`, plus `drawShadowMap`.
+5. The other mesh builders and Gouraud shading, with its per-slot $C_i$ interpolants.
+6. UVs in the vertex stride and the textured rasterizer path (`TextureMaterial` itself exists).
    (0, 0) is the top left of the image, so no v flip (§6).
-6. `PointLight` and fog.
-7. `Engine.start`, `Billboard` and `raycast`.
-8. Blocks façade.
+7. `SpotLight` and `PointLight` with their shadows, `PCF2x2`, and fog.
+8. `Engine.start`, `Billboard` and `raycast`.
+9. Blocks façade.
 
-Step 2's strided buffer and clipper get more expensive to change the longer they wait. After step 3,
-the order is flexible.
+Step 2's strided buffer and clipper get more expensive to change the longer they wait. Shadows come
+straight after directional lighting for the same reason: the G-buffer changes what every span loop
+writes, so building it before the Gouraud and textured loops exist means writing those loops once
+rather than retrofitting them. After step 4, the order is flexible.
 
 ---
 
@@ -778,5 +1019,8 @@ the order is flexible.
   floats cost ~8 ns per op. A thousand nodes is ~1 ms of the 20 ms budget, but only if clean subtrees
   really get skipped. To check, measure a deep hierarchy with one moving root: its descendants should
   redo the world multiply and recompose nothing.
+- **Shadows need their own scene:** many low-poly models under one shadowed directional light, timed
+  three ways: map cached (`Fixed`, nothing moving), one caster moving, and `View` fit with the camera
+  moving. Time the shadow pass, main pass and resolve separately, so the cost of each is visible.
 - **`helpers.imageFillTriangle`** draws a flat triangle natively. Diff it pixel by pixel against the
   rasterizer to check correctness during refactors.
