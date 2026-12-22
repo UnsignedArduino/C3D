@@ -8,5 +8,5 @@
         "strictPropertyInitialization": false,
         "strictNullChecks": false
     },
-    "exclude": ["pxt_modules/**/*test.ts"]
+    "exclude": ["node_modules", "pxt_modules/**/*test.ts"]
 }
