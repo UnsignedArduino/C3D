@@ -75,6 +75,15 @@ namespace C3D {
     private _clipCodeBuf: number[] = []; // holds clip codes for each vertex
     private _clipCodeBufCount: number = 0;
 
+    // clipper scratch polygons, same vertex layout as vertexBuf. they never shrink,
+    // the clipper keeps its own counts
+    private _clipPolyA: number[] = [];
+    private _clipPolyB: number[] = [];
+
+    // scene traversal scratch, both are empty between frames
+    private _traverseStack: Object3D[] = [];
+    private _models: Model[] = [];
+
     private _modelUVs: number[] = [];
     // material data
     private _matType: number;
@@ -109,11 +118,17 @@ namespace C3D {
     // they are only at worst per model, if actually bad will inline later
     // get is a static helper for something simple
     // fetch will assign results to class fields, for more complex things
-    private static _getModelsFromScene(scene: Scene): Model[] {
+    private _fetchModels(scene: Scene) {
       // traverse the scene tree for models
       // order doesn't matter because of z buffer
-      const stack: Object3D[] = [scene];
-      const models: Model[] = [];
+      const stack = this._traverseStack;
+      const models = this._models;
+      // a throw in the middle of the last frame can leave models behind
+      // (models.length = 0 compiles, but crashes the simulator)
+      while (models.length > 0) {
+        models.pop();
+      }
+      stack.push(scene);
       while (stack.length > 0) {
         const obj = stack.pop();
         if (!obj.visible) {
@@ -126,7 +141,6 @@ namespace C3D {
           stack.push(child);
         }
       }
-      return models;
     }
 
     private _fetchMaterials(model: Model) {
@@ -286,6 +300,9 @@ namespace C3D {
       const clipCodeBuf = this._clipCodeBuf;
       const indicesBuf = this._indicesBuf;
       const faceBuf = this._faceBuf;
+      // these two swap after every plane, which one is which doesn't matter
+      let polyA = this._clipPolyA;
+      let polyB = this._clipPolyB;
       let indicesBufCount = 0;
       let faceBufCount = 0;
       let vertexBufCount = this._vertexBufCount;
@@ -315,14 +332,15 @@ namespace C3D {
         // partial clip
         else {
           trianglesClipped++;
-          let polyA: number[] = [];
-          for (const v of [v0, v1, v2]) {
-            for (let j = 0; j < VERTEX_STRIDE; j++) {
-              polyA.push(vertexBuf[v * VERTEX_STRIDE + j]);
-            }
+          const v0Off = v0 * VERTEX_STRIDE;
+          const v1Off = v1 * VERTEX_STRIDE;
+          const v2Off = v2 * VERTEX_STRIDE;
+          for (let j = 0; j < VERTEX_STRIDE; j++) {
+            polyA[j] = vertexBuf[v0Off + j];
+            polyA[VERTEX_STRIDE + j] = vertexBuf[v1Off + j];
+            polyA[2 * VERTEX_STRIDE + j] = vertexBuf[v2Off + j];
           }
           let polyACount = 3;
-          let polyB: number[] = [];
           let polyBCount = 0;
           const planesToClip = c0 | c1 | c2;
           let prevOff: number;
@@ -910,8 +928,6 @@ namespace C3D {
     }
 
     public render(scene: Scene, camera: Camera) {
-      // you'll see some allocations in this function, but they are dwarfed by
-      // actual triangle and pixel work, optimize them later
       let timeModelCollect = 0;
       let timeModelSetupAndMats = 0;
       let timeModelMVPs = 0;
@@ -958,7 +974,8 @@ namespace C3D {
       }
       //// collect models
       const timeModelCollectStart = collectStats ? control.micros() : 0;
-      const models = Renderer._getModelsFromScene(scene);
+      this._fetchModels(scene);
+      const models = this._models;
       if (collectStats) {
         timeModelCollect = control.micros() - timeModelCollectStart;
       }
@@ -1050,6 +1067,10 @@ namespace C3D {
         if (collectStats) {
           timeModelRasterize += control.micros() - timeModelRasterizeStart;
         }
+      }
+      // don't keep removed models alive until the next frame
+      while (models.length > 0) {
+        models.pop();
       }
       // copy framebuffer to target image
       if (!wireframe) {

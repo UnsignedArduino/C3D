@@ -20,7 +20,7 @@ up:
 | Scene graph: `Object3D` | `C3D_object3d.ts` | Done |
 | Cameras: `Camera`, `PerspectiveCamera`, `OrthographicCamera`, `Frustum` | `C3D_camera.ts` | Done |
 | Geometry and materials: `Mesh`, `Material`, `CullMode`, `SingleColorMaterial`, `FaceColorMaterial`, `TextureMaterial`, `Model` | `C3D_model.ts` | Core done, including `Mesh.box`. The other mesh builders and `fromOBJ` not yet |
-| Scene, renderer: `Scene`, `Renderer`, `RendererStats` | `C3D_renderer.ts` | Core done, unlit: transform, near/far/side clipping, per-model frustum culling, back/front-face culling, float z-buffer, single and per-face colour, perspective-correct textures, background image, wireframe, opt-in stats. Not yet: removing the per-frame allocations in scene traversal and the clipper |
+| Scene, renderer: `Scene`, `Renderer`, `RendererStats` | `C3D_renderer.ts` | Core done, unlit: transform, near/far/side clipping, per-model frustum culling, back/front-face culling, float z-buffer, single and per-face colour, perspective-correct textures, background image, wireframe, opt-in stats. Scene traversal and the clipper reuse their scratch arrays |
 | Lights, shadows, fog | — | Designed (§7), not started |
 | Raycasting | — | Not started |
 | Arcade integration, blocks | — | Not started |
@@ -88,6 +88,8 @@ The public API is objects. Inside the renderer everything is flat arrays. A user
   and it fails at the call site rather than the declaration. Give every member a body, and have the
   base version throw.
 - **Destructuring, tuple returns and closures allocate.**
+- **`array.length = 0` compiles, then crashes the simulator** (`length_set is not a function`). To
+  empty an array that gets reused, `pop()` until its length is 0.
 
 ---
 
@@ -1021,7 +1023,7 @@ labels. Design this layer before the core API settles.
 ## 11. Build order
 
 1. **Done.** `Object3D` convenience methods and `Mesh.box`.
-2. **Core done** (leftovers are in the status table). Renderer: transform, near and side clipping over the strided buffer, a flat-colour rasterizer,
+2. **Done.** Renderer: transform, near and side clipping over the strided buffer, a flat-colour rasterizer,
    z-buffer and per-model frustum culling. Unlit only (§6).
 3. `ShadeTable` with the default ramps, `scene.ambient`, `DirectionalLight` and `Flat` shading
    (§7). One dot product per face gives most of the visual payoff.
