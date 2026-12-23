@@ -93,6 +93,43 @@ r0 = s.retval;
    the old one paid a `setPixel` call and two field increments per pixel. **Keep every hot function
    under ~100 frame properties.** Count them: find the function's `_mk` in `built/binary.js` and
    count the `: undefined` lines.
+5. **A whole number in a hot float slot causes stutter.** V8 stores small whole numbers ("Smis")
+   differently from decimals. When code it optimized for decimals reads a value that is exactly 0,
+   or any other whole number, it can throw that code away ("deopt"), run a slower version and
+   recompile. Locals here are heap object properties, so this can repeat forever instead of
+   settling after warm-up. It looks like GC, with most frames fast and some several times slower,
+   but it isn't.
+
+   C3D hit this once textures were added. With a moving camera, V8 deoptimized ~1700 times in 30 s,
+   98% of the frames over 7 ms contained a deopt, and GC took under 1 ms in any of them. The main
+   sources, each with its own fix:
+
+   - The clipper's `a + t * (b - a)`, where `b - a` is exactly 0 whenever both vertices share a
+     value (u and v are always 0 on untextured models). Fix: `a == b ? a : a + t * (b - a)`.
+   - Differences between two vertices in the rasterizers, such as `v1x - v0x`, which are exactly 0
+     when both have the same coordinate. That's common after clipping, which puts corners on the
+     same screen edge. Fix: `_projection` adds a tiny offset that depends on the vertex index
+     (`NUDGE_*_STEP` in `C3D_renderer.ts`). The same offset for every vertex isn't enough, because
+     it cancels out in the subtraction.
+   - Projected values that are exactly whole, such as `u/w = 0`. Fix: a constant offset (`NUDGE_*`).
+
+   Moving camera, all three versions running side by side, 20 s per round, after warm-up:
+
+   | version | p99 frame (3 rounds) | frames over 7 ms (3 rounds) |
+   |---|---|---|
+   | before | 5.7 / 28.9 / 28.2 ms | 0 / 452 / 448 |
+   | clipper fix + constant offset | 13.1 / 28.2 / 25.6 ms | 31 / 388 / 392 |
+   | clipper fix + per-vertex offset | 3.9 / 7.6 / 5.9 ms | 0 / 6 / 4 |
+
+   **Repeat these measurements and run the versions side by side.** Even the unfixed code sometimes
+   gets a clean run, and the constant offset looked like a complete fix in its first two.
+
+   **To diagnose stutter,** record a DevTools performance trace and check whether the slow frames
+   contain GC. For deopts, start Chrome with
+   `--no-sandbox --js-flags="--log-deopt --logfile=<path>"` and a throwaway `--user-data-dir`, only
+   on your own local page. The `code-deopt` lines give a reason (`Smi` for this one) and a line
+   number in `built/binary.js`. Major GC still runs between frames about every 2 s, usually for
+   4–14 ms, so an occasional single hitch can really be GC.
 
 ---
 

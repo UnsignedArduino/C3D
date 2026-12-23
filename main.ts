@@ -81,28 +81,97 @@ const cubeMesh = new C3D.Mesh(CUBE_POSITIONS, CUBE_INDICES);
 const cubeMaterial = new C3D.FaceColorMaterial(CUBE_COLORS);
 const world = new C3D.Scene();
 
-// const cube1 = new C3D.Model(cubeMesh, cubeMaterial);
-// world.addChild(cube1);
+world.background = 9;
 
-const CUBE_AMOUNT = 1000;
-for (let i = 0; i < CUBE_AMOUNT; i++) {
-  const cubeModel = new C3D.Model(cubeMesh, cubeMaterial);
-  cubeModel.position.set(
-    randint(-500, 500) / 100,
-    randint(-500, 500) / 100,
-    randint(-500, 500) / 100,
-  );
-  cubeModel.rotation.setFromEuler(
-    randint(1, 628) / 100,
-    randint(1, 628) / 100,
-    randint(1, 628) / 100,
-  );
-  world.addChild(cubeModel);
-}
+const cube1 = new C3D.Model(cubeMesh, cubeMaterial);
+world.addChild(cube1);
+
+// textured models
+
+// not square, and different along every edge, so a flipped, mirrored or
+// transposed texture is easy to spot
+const letterTexture = img`
+  2 2 2 2 2 2 2 4
+  2 1 1 1 1 1 1 4
+  2 1 f f f f 1 4
+  2 1 f 1 1 1 1 4
+  2 1 f f f 1 1 4
+  2 1 f 1 1 1 1 4
+  2 1 f 1 1 1 1 4
+  2 1 f 1 1 1 1 4
+  2 1 1 1 1 1 1 4
+  8 8 8 8 8 8 8 8
+`;
+// colour 0 is transparent
+const fenceTexture = img`
+  5 5 5 5
+  5 . . 5
+  5 . . 5
+  5 5 5 5
+`;
+const checkerTexture = img`
+  1 c
+  c 7
+`;
+
+const letterBox = new C3D.Model(
+  C3D.Mesh.box(2, 2, 2),
+  new C3D.TextureMaterial(letterTexture),
+);
+letterBox.position.set(-3, 0, 0);
+world.addChild(letterBox);
+
+// uvs from -2 to 2 repeat the texture, including the negative side
+const fence = new C3D.Model(
+  new C3D.Mesh(
+    [-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0],
+    [0, 1, 2, 0, 2, 3],
+    [-2, 2, 2, 2, 2, -2, -2, -2],
+  ),
+  new C3D.TextureMaterial(fenceTexture, C3D.CullMode.None),
+);
+fence.position.set(3, 0, 0);
+world.addChild(fence);
+
+// should show through the holes in the fence
+const behindFence = new C3D.Model(
+  C3D.Mesh.box(),
+  new C3D.SingleColorMaterial(2),
+);
+behindFence.position.set(3, 0, -2);
+world.addChild(behindFence);
+
+// big enough to get clipped by the near plane, bent lines here mean the
+// perspective correction is wrong
+const floor = new C3D.Model(
+  new C3D.Mesh(
+    [-20, -2, 20, 20, -2, 20, 20, -2, -20, -20, -2, -20],
+    [0, 1, 2, 0, 2, 3],
+    [0, 10, 10, 10, 10, 0, 0, 0],
+  ),
+  new C3D.TextureMaterial(checkerTexture),
+);
+world.addChild(floor);
+
+// const CUBE_AMOUNT = 1000;
+// for (let i = 0; i < CUBE_AMOUNT; i++) {
+//   const cubeModel = new C3D.Model(cubeMesh, cubeMaterial);
+//   cubeModel.position.set(
+//     randint(-500, 500) / 100,
+//     randint(-500, 500) / 100,
+//     randint(-500, 500) / 100,
+//   );
+//   cubeModel.rotation.setFromEuler(
+//     randint(1, 628) / 100,
+//     randint(1, 628) / 100,
+//     randint(1, 628) / 100,
+//   );
+//   world.addChild(cubeModel);
+// }
 
 const camera = new C3D.PerspectiveCamera(70, 0.1, 100);
 // const camera = new C3D.OrthographicCamera(10, 0.1, 100);
-camera.position.set(0, 0, 10);
+camera.position.set(0, 0, 5);
 world.addChild(camera);
 
 const renderer = new C3D.Renderer(picture);
@@ -154,23 +223,24 @@ game.onUpdate(() => {
   updateCamera(game.currentScene().eventContext.deltaTime);
 
   // old Transform built R = Ry * Rx * Rz, which is EulerOrder.YXZ (the default)
-  // const r = game.runtime() / 8000 * Math.PI;
-  // cube1.rotation.setFromEuler(r, r, r);
-  for (let i = 0; i < world.children.length; i++) {
-    const m = world.children[i];
-    if (m == camera) {
-      continue;
-    }
-    let r = (game.runtime() / 1000) * Math.PI;
-    if (i % 3 == 0) {
-      r /= 4;
-    } else if (i % 3 == 1) {
-      r /= 2;
-    } /* if (i % 3 == 2) */ else {
-      r /= 1;
-    }
-    m.rotation.setFromEuler(r, r / 2, r / 4);
-  }
+  const r = (game.runtime() / 8000) * Math.PI;
+  cube1.rotation.setFromEuler(r, r, r);
+  letterBox.rotation.setFromEuler(r / 2, r, 0);
+  // for (let i = 0; i < world.children.length; i++) {
+  //   const m = world.children[i];
+  //   if (m == camera) {
+  //     continue;
+  //   }
+  //   let r = (game.runtime() / 1000) * Math.PI;
+  //   if (i % 3 == 0) {
+  //     r /= 4;
+  //   } else if (i % 3 == 1) {
+  //     r /= 2;
+  //   } /* if (i % 3 == 2) */ else {
+  //     r /= 1;
+  //   }
+  //   m.rotation.setFromEuler(r, r / 2, r / 4);
+  // }
 
   renderer.render(world, camera);
 
@@ -190,7 +260,7 @@ game.onUpdate(() => {
     `pxWrite: ${s.pixelsWritten}\n` +
     `tris: ${s.trianglesRasterized} / ${s.trianglesInput}`;
 
-  picture.print(debugStr, 0, 0, 15);
+  // picture.print(debugStr, 0, 0, 1);
   if (game.runtime() - lastDebugStrLog > 1000) {
     console.log(debugStr);
     lastDebugStrLog = game.runtime();

@@ -20,7 +20,7 @@ up:
 | Scene graph: `Object3D` | `C3D_object3d.ts` | Done |
 | Cameras: `Camera`, `PerspectiveCamera`, `OrthographicCamera`, `Frustum` | `C3D_camera.ts` | Done |
 | Geometry and materials: `Mesh`, `Material`, `CullMode`, `SingleColorMaterial`, `FaceColorMaterial`, `TextureMaterial`, `Model` | `C3D_model.ts` | Core done, including `Mesh.box`. The other mesh builders and `fromOBJ` not yet |
-| Scene, renderer: `Scene`, `Renderer`, `RendererStats` | `C3D_renderer.ts` | Core done, unlit: transform, near/far/side clipping, per-model frustum culling, back/front-face culling, float z-buffer, single and per-face colour, stats. Not yet: `TextureMaterial` path, `wireframe`, `collectStats` gating, `backgroundImage`, removing the per-frame allocations in scene traversal and the clipper |
+| Scene, renderer: `Scene`, `Renderer`, `RendererStats` | `C3D_renderer.ts` | Core done, unlit: transform, near/far/side clipping, per-model frustum culling, back/front-face culling, float z-buffer, single and per-face colour, perspective-correct textures, stats. Not yet: `wireframe`, `collectStats` gating, `backgroundImage`, removing the per-frame allocations in scene traversal and the clipper |
 | Lights, shadows, fog | — | Designed (§7), not started |
 | Raycasting | — | Not started |
 | Arcade integration, blocks | — | Not started |
@@ -357,7 +357,10 @@ These are lessons from the old renderer, to build in from day one:
 ### Internal data
 
 ```
-_vertexBuf: number[]   x y z w  [u v]  level per vertex, clip space; u v only for TextureMaterial
+_vertexBuf: number[]   x y z w  u v per vertex, clip space; u v are 0 without a TextureMaterial.
+                       Projection turns these into screen x y, NDC z, 1/w, u/w, v/w.
+                       Gouraud will add a level
+_matTextureBuffer: Buffer  the current model's texture, column-major (x * height + y)
 _indexBuf: number[]
 _faceBuf: number[]     source face index per output triangle
 _zBuf: Buffer          fixed-point depth; clearing it is one fill()
@@ -522,8 +525,24 @@ new Model(Mesh.box(), new TextureMaterial(crateImg))     // a texture
   wheels) with one mesh and one material, so there's no need for material groups or slots.
 - **UVs are geometry, so they live on the mesh.** They're per vertex and go through the clipper with
   the positions. Every builder fills them in so any built-in mesh can take a texture; other materials
-  ignore them, and the renderer only carries them in the vertex stride for `TextureMaterial`.
-  A `TextureMaterial` on a mesh with no `uvs` is an error, checked once per model.
+  ignore them. A `TextureMaterial` on a mesh whose `uvs` are missing or aren't exactly 2 per vertex
+  is an error, checked once per model.
+- **The vertex stride is always 6,** even for untextured models, which store 0 for u and v. That costs
+  two writes and two multiplies per vertex and nothing per pixel, which is cheaper than the
+  complexity of a stride that changes per model.
+- **UVs outside 0..1 repeat the texture,** negative ones included, and textures can be any size.
+  JavaScript's `%` keeps the sign and `| 0` rounds towards zero, so both go wrong below 0. The
+  rasterizer avoids that once per triangle, by shifting the UVs by a whole number until none are
+  negative. The pixel loop is then a plain `% size`.
+- **Textures are perspective correct, with one divide per pixel.** `u/w`, `v/w` and `1/w` step
+  linearly across the triangle, and the divide only runs for pixels that pass the z-test.
+- **Transparent texels write neither colour nor depth,** so whatever is behind a hole shows through
+  regardless of draw order.
+- **The texture is copied out with `getRows` every time a model is drawn,** so editing an image
+  animates it with no invalidation call.
+- **`_rasterizeTextured` is a separate function from `_rasterize`,** so flat colours don't pay for
+  texturing. It's close to the frame size limit (~112 properties when first written, with a ~20x
+  slowdown at 128, see simulator-performance.md §1), so count them before adding locals to it.
 - **UV (0, 0) is the top left of the image, and v goes down.** This is a deliberate choice to match
   Arcade images, where row 0 is at the top: u maps to x and v to y, and the textured path never
   flips anything. It differs from three.js and OBJ files, which start at the bottom left, so
@@ -707,8 +726,10 @@ stages:
    and no shading. Casters are culled against the light's frustum, not the view's.
 2. **Main pass.** As in §5, except the span loops also write three things per pixel: the base
    palette colour into `_baseBuf`, the unshadowed level $U$ into `_levelBuf`, and each shadowed
-   light's contribution $C_i$ into its plane of `_contribBuf`. For Flat faces these are constant per
-   face, so each is one `buf.fill` per span. Gouraud interpolates one extra value per shadow slot.
+   light's contribution $C_i$ into its plane of `_contribBuf`. For Flat faces the level and contributions
+   are constant per face, but they still have to be written per pixel, after the z-test (and the
+   transparency test for textures): a `buf.fill` over the span would overwrite the values of closer
+   surfaces that hide part of it. Gouraud interpolates one extra value per shadow slot.
 3. **Resolve pass.** For every pixel: run the shadow tests, compute the final level, shade the base
    colour through the shade table, and write `_frameBuf`.
 
@@ -996,16 +1017,16 @@ labels. Design this layer before the core API settles.
 4. Directional shadows: the depth-only shadow pass, the G-buffers, the resolve pass, `Hard` filter,
    both fits and `OnChange`, plus `drawShadowMap`.
 5. The other mesh builders and Gouraud shading, with its per-slot $C_i$ interpolants.
-6. UVs in the vertex stride and the textured rasterizer path (`TextureMaterial` itself exists).
-   (0, 0) is the top left of the image, so no v flip (§6).
+6. **Done,** ahead of steps 3 to 5. UVs in the vertex stride and the textured rasterizer path (§6).
 7. `SpotLight` and `PointLight` with their shadows, `PCF2x2`, and fog.
 8. `Engine.start`, `Billboard` and `raycast`.
 9. Blocks façade.
 
 Step 2's strided buffer and clipper get more expensive to change the longer they wait. Shadows come
 straight after directional lighting for the same reason: the G-buffer changes what every span loop
-writes, so building it before the Gouraud and textured loops exist means writing those loops once
-rather than retrofitting them. After step 4, the order is flexible.
+writes, so building it before the Gouraud loop exists means writing that loop once rather than
+retrofitting it. The flat and textured loops already exist and will need their framebuffer write
+changed. After step 4, the order is flexible.
 
 ---
 

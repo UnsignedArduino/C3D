@@ -54,7 +54,7 @@ namespace C3D {
     private _cullType: number;
     // bufs
     private _modelPositions: number[];
-    private _vertexBuf: number[] = []; // x, y, z, w
+    private _vertexBuf: number[] = []; // x, y, z, w, uv
     private _vertexBufCount: number = 0;
 
     private _vertexCount: number = 0;
@@ -69,11 +69,14 @@ namespace C3D {
 
     private _clipCodeBuf: number[] = []; // holds clip codes for each vertex
     private _clipCodeBufCount: number = 0;
+
+    private _modelUVs: number[] = [];
     // material data
     private _matType: number;
     private _matSingleColor: number;
     private _matFaceColors: number[];
     private _matTexture: Image;
+    private _matTextureBuffer: Buffer;
 
     public readonly stats: RendererStats;
 
@@ -89,6 +92,8 @@ namespace C3D {
       // set up some more scratch vars
       this._mvpMat4 = new Mat4();
       this.stats = new RendererStats();
+      // allocate the texture buffer for something small
+      this._matTextureBuffer = control.createBuffer(256);
     }
 
     // for now, breaking code up into functions, even if they are "expensive"
@@ -131,7 +136,18 @@ namespace C3D {
       } else if (model.material instanceof TextureMaterial) {
         this._matType = 2;
         this._matTexture = (model.material as TextureMaterial).texture;
-        throw "TextureMaterial not implemented yet";
+        if (
+          this._modelUVs == null ||
+          this._modelUVs.length / 2 != model.mesh.positions.length / 3
+        ) {
+          throw "Model UVs length does not match mesh positions length";
+        }
+        // ensure buffer is big enough
+        const neededBufSize = this._matTexture.width * this._matTexture.height;
+        if (this._matTextureBuffer.length < neededBufSize) {
+          this._matTextureBuffer = control.createBuffer(neededBufSize);
+        }
+        this._matTexture.getRows(0, this._matTextureBuffer);
       } else {
         throw "Unknown material type";
       }
@@ -228,6 +244,22 @@ namespace C3D {
         }
         clipCodeBuf[i] = clipCode;
       }
+      // if the model is textured, copy over the UVs
+      if (this._matType == 2) {
+        const uvsBuf = this._modelUVs;
+        for (let i = 0; i < vertexCount; i++) {
+          const s = i * VERTEX_STRIDE;
+          vertexBuf[s + 4] = uvsBuf[i * 2];
+          vertexBuf[s + 5] = uvsBuf[i * 2 + 1];
+        }
+      } else {
+        // assign 0 so it's not undef
+        for (let i = 0; i < vertexCount; i++) {
+          const s = i * VERTEX_STRIDE;
+          vertexBuf[s + 4] = 0;
+          vertexBuf[s + 5] = 0;
+        }
+      }
       this._vertexBufCount = vertexCount * VERTEX_STRIDE;
       this._clipCodeBufCount = vertexCount;
     }
@@ -318,9 +350,12 @@ namespace C3D {
                   // emit intersection of curr and prev into polyB
                   const t = currD / (currD - prevD);
                   for (let k = 0; k < VERTEX_STRIDE; k++) {
+                    // equal values skip the maths, t * 0 makes V8 throw away
+                    // its optimized code (simulator-performance.md §1)
+                    const from = polyA[currOff + k];
+                    const to = polyA[prevOff + k];
                     polyB[polyBCount * VERTEX_STRIDE + k] =
-                      polyA[currOff + k] +
-                      t * (polyA[prevOff + k] - polyA[currOff + k]);
+                      from == to ? from : from + t * (to - from);
                   }
                   polyBCount++;
                 }
@@ -334,9 +369,10 @@ namespace C3D {
                 // emit intersection of prev and curr into polyB
                 const t = prevD / (prevD - currD);
                 for (let k = 0; k < VERTEX_STRIDE; k++) {
+                  const from = polyA[prevOff + k];
+                  const to = polyA[currOff + k];
                   polyB[polyBCount * VERTEX_STRIDE + k] =
-                    polyA[prevOff + k] +
-                    t * (polyA[currOff + k] - polyA[prevOff + k]);
+                    from == to ? from : from + t * (to - from);
                 }
                 polyBCount++;
               }
@@ -391,9 +427,9 @@ namespace C3D {
       const vertexCount = this._vertexCount;
       const vertexBuf = this._vertexBuf;
       const halfWidth = 0.5 * this._target.width;
-      const halfWidthSub = halfWidth - 0.5;
+      const halfWidthSub = halfWidth - 0.5 + NUDGE_XY;
       const halfHeight = 0.5 * this._target.height;
-      const halfHeightSub = halfHeight - 0.5;
+      const halfHeightSub = halfHeight - 0.5 + NUDGE_XY;
       for (let i = 0; i < vertexCount; i++) {
         const ii = i * VERTEX_STRIDE;
         const w = vertexBuf[ii + 3];
@@ -402,14 +438,21 @@ namespace C3D {
         }
         const invW = 1 / w;
         // x * invW * halfW + (halfW - 0.5)
-        vertexBuf[ii] = vertexBuf[ii] * invW * halfWidth + halfWidthSub;
+        vertexBuf[ii] =
+          vertexBuf[ii] * invW * halfWidth + halfWidthSub + i * NUDGE_X_STEP;
         // -y * invW * halfH + (halfH - 0.5) (y flip)
         vertexBuf[ii + 1] =
-          -vertexBuf[ii + 1] * invW * halfHeight + halfHeightSub;
+          -vertexBuf[ii + 1] * invW * halfHeight +
+          halfHeightSub +
+          i * NUDGE_Y_STEP;
         // z * invW (NDC Z)
-        vertexBuf[ii + 2] = vertexBuf[ii + 2] * invW;
+        vertexBuf[ii + 2] =
+          vertexBuf[ii + 2] * invW + NUDGE_ZUV + i * NUDGE_Z_STEP;
         // invW (for perspective correct UVs)
-        vertexBuf[ii + 3] = invW;
+        vertexBuf[ii + 3] = invW + NUDGE_INVW;
+        // u and v are multiplied by invW
+        vertexBuf[ii + 4] = vertexBuf[ii + 4] * invW + NUDGE_ZUV;
+        vertexBuf[ii + 5] = vertexBuf[ii + 5] * invW + NUDGE_ZUV;
       }
     }
 
@@ -532,7 +575,7 @@ namespace C3D {
         } else if (this._matType == 1) {
           singleOrFaceColor = this._matFaceColors[faceBuf[i]];
         } else {
-          throw "TextureMaterial not implemented yet";
+          throw "Wrong rasterize call for material";
         }
         for (let x = start; x < end; x++) {
           const longEdgeY = v0y + (x - v0x) * longEdgeDydx;
@@ -561,6 +604,231 @@ namespace C3D {
             }
             j++;
             z += dzdy;
+          }
+        }
+      }
+
+      this.stats.trianglesCulled += trianglesCulled;
+      this.stats.trianglesRasterized += trianglesRasterized;
+      this.stats.pixelsTested += pixelsTested;
+      this.stats.pixelsWritten += pixelsWritten;
+    }
+
+    private _rasterizeTextured() {
+      // this function is close to the 128 frame properties cliff
+
+      let trianglesCulled = 0;
+      let trianglesRasterized = 0;
+      let pixelsTested = 0;
+      let pixelsWritten = 0;
+
+      const indicesBuf = this._indicesBuf;
+      const vertexBuf = this._vertexBuf;
+      const zBuf = this._zBuf;
+      const frameBuf = this._frameBuf;
+      const triangleCount = this._triangleCount;
+      const cullType = this._cullType;
+      const width = this._target.width;
+      const height = this._target.height;
+      const texBuf = this._matTextureBuffer;
+      const texWidth = this._matTexture.width;
+      const texHeight = this._matTexture.height;
+      for (let i = 0; i < triangleCount; i++) {
+        let i0 = indicesBuf[i * 3];
+        let i1 = indicesBuf[i * 3 + 1];
+        let i2 = indicesBuf[i * 3 + 2];
+        let v0x = vertexBuf[i0 * VERTEX_STRIDE];
+        let v0y = vertexBuf[i0 * VERTEX_STRIDE + 1];
+        let v0z = vertexBuf[i0 * VERTEX_STRIDE + 2];
+        let v0invW; // invW, uw, and vw are read after x swap
+        let v0uw;
+        let v0vw;
+        let v1x = vertexBuf[i1 * VERTEX_STRIDE];
+        let v1y = vertexBuf[i1 * VERTEX_STRIDE + 1];
+        let v1z = vertexBuf[i1 * VERTEX_STRIDE + 2];
+        let v1invW;
+        let v1uw;
+        let v1vw;
+        let v2x = vertexBuf[i2 * VERTEX_STRIDE];
+        let v2y = vertexBuf[i2 * VERTEX_STRIDE + 1];
+        let v2z = vertexBuf[i2 * VERTEX_STRIDE + 2];
+        let v2invW;
+        let v2uw;
+        let v2vw;
+        // cross product of edges
+        // a is the vector from v0 to v1
+        let ax = v1x - v0x;
+        let ay = v1y - v0y;
+        let az = v1z - v0z;
+        // b is the vector from v0 to v2
+        let bx = v2x - v0x;
+        let by = v2y - v0y;
+        let bz = v2z - v0z;
+        // get the z component of the cross product (twice the area of the
+        // triangle)
+        // negative when triangle facing camera AND triangle is wound
+        // counter-clockwise in screen space
+        // equal to 0 when triangle is degenerate
+        let area2 = ax * by - bx * ay;
+        // cullType is 1 for backface cull (keep front)
+        // cullType is -1 for frontface cull (keep back)
+        if (area2 == 0 || (cullType != 0 && area2 * cullType > 0)) {
+          // cull this triangle
+          trianglesCulled++;
+          continue;
+        }
+        trianglesRasterized++;
+        // // test wireframe
+        // this._target.drawLine(v0x, v0y, v1x, v1y, 1);
+        // this._target.drawLine(v1x, v1y, v2x, v2y, 1);
+        // this._target.drawLine(v2x, v2y, v0x, v0y, 1);
+        // // test fillTriangle
+        // this._target.fillTriangle(
+        //   v0x, v0y, v1x, v1y, v2x, v2y,
+        //   this._matType == 0 ? this._matSingleColor :
+        //   this._matType == 1 ? this._matFaceColors[faceBuf[i]] :
+        //   1 // default color for unimplemented TextureMaterial
+        // );
+        // sort indices by x, so i0 is left, i1 is middle, i2 is right
+        if (vertexBuf[i0 * VERTEX_STRIDE] > vertexBuf[i1 * VERTEX_STRIDE]) {
+          const tmp = i0;
+          i0 = i1;
+          i1 = tmp;
+        }
+        if (vertexBuf[i1 * VERTEX_STRIDE] > vertexBuf[i2 * VERTEX_STRIDE]) {
+          const tmp = i1;
+          i1 = i2;
+          i2 = tmp;
+        }
+        if (vertexBuf[i0 * VERTEX_STRIDE] > vertexBuf[i1 * VERTEX_STRIDE]) {
+          const tmp = i0;
+          i0 = i1;
+          i1 = tmp;
+        }
+        v0x = vertexBuf[i0 * VERTEX_STRIDE];
+        v0y = vertexBuf[i0 * VERTEX_STRIDE + 1];
+        v0z = vertexBuf[i0 * VERTEX_STRIDE + 2];
+        v0invW = vertexBuf[i0 * VERTEX_STRIDE + 3];
+        v0uw = vertexBuf[i0 * VERTEX_STRIDE + 4];
+        v0vw = vertexBuf[i0 * VERTEX_STRIDE + 5];
+
+        v1x = vertexBuf[i1 * VERTEX_STRIDE];
+        v1y = vertexBuf[i1 * VERTEX_STRIDE + 1];
+        v1z = vertexBuf[i1 * VERTEX_STRIDE + 2];
+        v1invW = vertexBuf[i1 * VERTEX_STRIDE + 3];
+        v1uw = vertexBuf[i1 * VERTEX_STRIDE + 4];
+        v1vw = vertexBuf[i1 * VERTEX_STRIDE + 5];
+
+        v2x = vertexBuf[i2 * VERTEX_STRIDE];
+        v2y = vertexBuf[i2 * VERTEX_STRIDE + 1];
+        v2z = vertexBuf[i2 * VERTEX_STRIDE + 2];
+        v2invW = vertexBuf[i2 * VERTEX_STRIDE + 3];
+        v2uw = vertexBuf[i2 * VERTEX_STRIDE + 4];
+        v2vw = vertexBuf[i2 * VERTEX_STRIDE + 5];
+        // a is the vector from v0 to v1
+        ax = v1x - v0x;
+        ay = v1y - v0y;
+        az = v1z - v0z;
+        // b is the vector from v0 to v2
+        bx = v2x - v0x;
+        by = v2y - v0y;
+        bz = v2z - v0z;
+        area2 = ax * by - bx * ay;
+        const dzdx = (az * by - ay * bz) / area2;
+        const dzdy = (ax * bz - az * bx) / area2;
+
+        const startX = Math.ceil(v0x);
+        const middleX = Math.ceil(v1x);
+        const endX = Math.ceil(v2x);
+
+        const start = startX < 0 ? 0 : startX;
+        const middle = middleX < 0 ? 0 : middleX > width ? width : middleX;
+        const end = endX > width ? width : endX;
+
+        const longEdgeDydx = (v2y - v0y) / (v2x - v0x);
+        const shortEdgeFirstDydx = (v1y - v0y) / (v1x - v0x);
+        const shortEdgeSecondDydx = (v2y - v1y) / (v2x - v1x);
+        let shortEdgeDydx = shortEdgeFirstDydx;
+        let shortEdgeAnchorX = v0x;
+        let shortEdgeAnchorY = v0y;
+
+        // shift UVs so they aren't negative
+        // doing manual Math.min to be faster
+        let n0 = v0uw / v0invW;
+        let n1 = v1uw / v1invW;
+        let n2 = v2uw / v2invW;
+        let minN = n0 < n1 ? n0 : n1;
+        if (n2 < minN) {
+          minN = n2;
+        }
+        const ku = Math.floor(minN);
+        v0uw -= ku * v0invW;
+        v1uw -= ku * v1invW;
+        v2uw -= ku * v2invW;
+
+        // reusing vars and manual Math.min
+        n0 = v0vw / v0invW;
+        n1 = v1vw / v1invW;
+        n2 = v2vw / v2invW;
+        minN = n0 < n1 ? n0 : n1;
+        if (n2 < minN) {
+          minN = n2;
+        }
+        const kv = Math.floor(minN);
+        v0vw -= kv * v0invW;
+        v1vw -= kv * v1invW;
+        v2vw -= kv * v2invW;
+
+        const dInvWdx =
+          ((v1invW - v0invW) * by - ay * (v2invW - v0invW)) / area2;
+        const dInvWdy =
+          (ax * (v2invW - v0invW) - (v1invW - v0invW) * bx) / area2;
+        const duwdx = ((v1uw - v0uw) * by - ay * (v2uw - v0uw)) / area2;
+        const duwdy = (ax * (v2uw - v0uw) - (v1uw - v0uw) * bx) / area2;
+        const dvwdx = ((v1vw - v0vw) * by - ay * (v2vw - v0vw)) / area2;
+        const dvwdy = (ax * (v2vw - v0vw) - (v1vw - v0vw) * bx) / area2;
+
+        for (let x = start; x < end; x++) {
+          const longEdgeY = v0y + (x - v0x) * longEdgeDydx;
+          if (x == middle) {
+            // >= works but == means happens once
+            shortEdgeDydx = shortEdgeSecondDydx;
+            shortEdgeAnchorX = v1x;
+            shortEdgeAnchorY = v1y;
+          }
+          const shortEdgeY =
+            shortEdgeAnchorY + (x - shortEdgeAnchorX) * shortEdgeDydx;
+          const topY = longEdgeY < shortEdgeY ? longEdgeY : shortEdgeY;
+          const bottomY = longEdgeY > shortEdgeY ? longEdgeY : shortEdgeY;
+          const yStartValue = Math.ceil(topY);
+          const yStart = yStartValue < 0 ? 0 : yStartValue;
+          const yEndValue = Math.ceil(bottomY);
+          const yEnd = yEndValue > height ? height : yEndValue;
+          const offX = x - v0x;
+          const offY = yStart - v0y;
+          let z = v0z + dzdx * offX + dzdy * offY;
+          let invW = v0invW + dInvWdx * offX + dInvWdy * offY;
+          let uw = v0uw + duwdx * offX + duwdy * offY;
+          let vw = v0vw + dvwdx * offX + dvwdy * offY;
+          let j = x * height + yStart;
+          pixelsTested += yEnd - yStart;
+          for (let y = yStart; y < yEnd; y++) {
+            if (z < zBuf[j]) {
+              const w = 1 / invW;
+              const tx = ((uw * w * texWidth) | 0) % texWidth;
+              const ty = ((vw * w * texHeight) | 0) % texHeight;
+              const c = texBuf[tx * texHeight + ty];
+              if (c != 0) {
+                zBuf[j] = z;
+                frameBuf[j] = c;
+                pixelsWritten++;
+              }
+            }
+            j++;
+            z += dzdy;
+            invW += dInvWdy;
+            uw += duwdy;
+            vw += dvwdy;
           }
         }
       }
@@ -620,6 +888,7 @@ namespace C3D {
 
         this._modelPositions = model.mesh.positions;
         this._modelIndices = model.mesh.indices;
+        this._modelUVs = model.mesh.uvs;
 
         // gather and validate material type
         this._fetchMaterials(model); // result stored on class fields
@@ -685,7 +954,11 @@ namespace C3D {
         //// rasterize
         const timeModelRasterizeStart = control.micros();
 
-        this._rasterize();
+        if (this._matType == 2) {
+          this._rasterizeTextured();
+        } else {
+          this._rasterize();
+        }
 
         const timeModelRasterizeEnd = control.micros();
         timeModelRasterize += timeModelRasterizeEnd - timeModelRasterizeStart;
@@ -746,5 +1019,19 @@ namespace C3D {
     1, // top
   ];
 
-  const VERTEX_STRIDE = 4; // x, y, z, w
+  const VERTEX_STRIDE = 6; // x, y, z, w, u, v
+
+  // Added to projected values so they, and the differences between two vertices,
+  // almost never land on an exact whole number. V8 stores those differently from
+  // decimals, and each one that reaches the rasterizers can make it throw away
+  // their optimized code, which shows up as stutter (simulator-performance.md
+  // §1). The steps are multiplied by the vertex index, so two vertices with the
+  // same x, y or z (common after clipping) don't subtract to exactly 0. Far
+  // smaller than a pixel or texel.
+  const NUDGE_XY = 1.1e-7;
+  const NUDGE_ZUV = 1.7e-9;
+  const NUDGE_INVW = 1.9e-12;
+  const NUDGE_X_STEP = 1e-9;
+  const NUDGE_Y_STEP = 1.3e-9;
+  const NUDGE_Z_STEP = 1e-12;
 }
