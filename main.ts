@@ -175,6 +175,7 @@ camera.position.set(0, 0, 5);
 world.addChild(camera);
 
 const renderer = new C3D.Renderer(picture);
+renderer.collectStats = true;
 
 // fly camera: p1 moves (up/down = forward/back, left/right = strafe,
 // A/B = rise/fall),

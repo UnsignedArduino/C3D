@@ -1,7 +1,10 @@
 namespace C3D {
   export class Scene extends Object3D {
     public background: number = 0;
-    // add image, ambient, fog later
+    // drawn over background from the top left, unscaled. colour 0 and anything
+    // the image doesn't cover show background
+    public backgroundImage: Image = null;
+    // add ambient, fog later
 
     // pxt needs an explicit constructor for field initializers
     public constructor() {
@@ -9,6 +12,8 @@ namespace C3D {
     }
   }
 
+  // only updated while Renderer.collectStats is on, otherwise it keeps the values
+  // from the last frame that collected
   export class RendererStats {
     // all times are in micros
     public timeElapsed = 0;
@@ -78,6 +83,10 @@ namespace C3D {
     private _matTexture: Image;
     private _matTextureBuffer: Buffer;
 
+    // debug view: draws triangle edges instead of filling them. there is no depth
+    // test, but face culling still applies. textured models are drawn in colour 1
+    public wireframe: boolean = false;
+    public collectStats: boolean = false;
     public readonly stats: RendererStats;
 
     public constructor(target: Image) {
@@ -415,12 +424,14 @@ namespace C3D {
       this._faceBufCount = faceBufCount;
       this._vertexBufCount = vertexBufCount;
 
-      this.stats.trianglesInput += trianglesInput;
-      this.stats.trianglesTrivialReject += trianglesTrivialReject;
-      this.stats.trianglesTrivialAccept += trianglesTrivialAccept;
-      this.stats.trianglesClipped += trianglesClipped;
-      this.stats.trianglesClippedAway += trianglesClippedAway;
-      this.stats.trianglesClipOutput += trianglesClipOutput;
+      if (this.collectStats) {
+        this.stats.trianglesInput += trianglesInput;
+        this.stats.trianglesTrivialReject += trianglesTrivialReject;
+        this.stats.trianglesTrivialAccept += trianglesTrivialAccept;
+        this.stats.trianglesClipped += trianglesClipped;
+        this.stats.trianglesClippedAway += trianglesClippedAway;
+        this.stats.trianglesClipOutput += trianglesClipOutput;
+      }
     }
 
     private _projection() {
@@ -507,10 +518,6 @@ namespace C3D {
           continue;
         }
         trianglesRasterized++;
-        // // test wireframe
-        // this._target.drawLine(v0x, v0y, v1x, v1y, 1);
-        // this._target.drawLine(v1x, v1y, v2x, v2y, 1);
-        // this._target.drawLine(v2x, v2y, v0x, v0y, 1);
         // // test fillTriangle
         // this._target.fillTriangle(
         //   v0x, v0y, v1x, v1y, v2x, v2y,
@@ -608,10 +615,12 @@ namespace C3D {
         }
       }
 
-      this.stats.trianglesCulled += trianglesCulled;
-      this.stats.trianglesRasterized += trianglesRasterized;
-      this.stats.pixelsTested += pixelsTested;
-      this.stats.pixelsWritten += pixelsWritten;
+      if (this.collectStats) {
+        this.stats.trianglesCulled += trianglesCulled;
+        this.stats.trianglesRasterized += trianglesRasterized;
+        this.stats.pixelsTested += pixelsTested;
+        this.stats.pixelsWritten += pixelsWritten;
+      }
     }
 
     private _rasterizeTextured() {
@@ -678,10 +687,6 @@ namespace C3D {
           continue;
         }
         trianglesRasterized++;
-        // // test wireframe
-        // this._target.drawLine(v0x, v0y, v1x, v1y, 1);
-        // this._target.drawLine(v1x, v1y, v2x, v2y, 1);
-        // this._target.drawLine(v2x, v2y, v0x, v0y, 1);
         // // test fillTriangle
         // this._target.fillTriangle(
         //   v0x, v0y, v1x, v1y, v2x, v2y,
@@ -833,10 +838,75 @@ namespace C3D {
         }
       }
 
-      this.stats.trianglesCulled += trianglesCulled;
-      this.stats.trianglesRasterized += trianglesRasterized;
-      this.stats.pixelsTested += pixelsTested;
-      this.stats.pixelsWritten += pixelsWritten;
+      if (this.collectStats) {
+        this.stats.trianglesCulled += trianglesCulled;
+        this.stats.trianglesRasterized += trianglesRasterized;
+        this.stats.pixelsTested += pixelsTested;
+        this.stats.pixelsWritten += pixelsWritten;
+      }
+    }
+
+    private _drawWireframe() {
+      let trianglesCulled = 0;
+      let trianglesRasterized = 0;
+
+      const indicesBuf = this._indicesBuf;
+      const vertexBuf = this._vertexBuf;
+      const faceBuf = this._faceBuf;
+      const triangleCount = this._triangleCount;
+      const cullType = this._cullType;
+      const target = this._target;
+      const matType = this._matType;
+      let color = matType == 0 ? this._matSingleColor : 1;
+      for (let i = 0; i < triangleCount; i++) {
+        const o0 = indicesBuf[i * 3] * VERTEX_STRIDE;
+        const o1 = indicesBuf[i * 3 + 1] * VERTEX_STRIDE;
+        const o2 = indicesBuf[i * 3 + 2] * VERTEX_STRIDE;
+        const v0x = vertexBuf[o0];
+        const v0y = vertexBuf[o0 + 1];
+        const v1x = vertexBuf[o1];
+        const v1y = vertexBuf[o1 + 1];
+        const v2x = vertexBuf[o2];
+        const v2y = vertexBuf[o2 + 1];
+        // same cull test as _rasterize
+        const area2 = (v1x - v0x) * (v2y - v0y) - (v2x - v0x) * (v1y - v0y);
+        if (area2 == 0 || (cullType != 0 && area2 * cullType > 0)) {
+          trianglesCulled++;
+          continue;
+        }
+        trianglesRasterized++;
+        if (matType == 1) {
+          color = this._matFaceColors[faceBuf[i]];
+        }
+        // whole numbers are pixel centres, and drawLine truncates
+        const x0 = Math.round(v0x);
+        const y0 = Math.round(v0y);
+        const x1 = Math.round(v1x);
+        const y1 = Math.round(v1y);
+        const x2 = Math.round(v2x);
+        const y2 = Math.round(v2y);
+        target.drawLine(x0, y0, x1, y1, color);
+        target.drawLine(x1, y1, x2, y2, color);
+        target.drawLine(x2, y2, x0, y0, color);
+      }
+
+      if (this.collectStats) {
+        this.stats.trianglesCulled += trianglesCulled;
+        this.stats.trianglesRasterized += trianglesRasterized;
+      }
+    }
+
+    private _clear(scene: Scene) {
+      if (scene.backgroundImage) {
+        // compose on the target, which gets overwritten at the end of the frame
+        // anyway, so every step is native and any image size works
+        this._target.fill(scene.background);
+        this._target.drawTransparentImage(scene.backgroundImage, 0, 0);
+        this._target.getRows(0, this._frameBuf);
+      } else {
+        this._frameBuf.fill(scene.background);
+      }
+      this._zBuf.fill(2); // infinitely far away
     }
 
     public render(scene: Scene, camera: Camera) {
@@ -854,19 +924,25 @@ namespace C3D {
       let modelsRendered = 0;
       let modelsCulled = 0;
 
-      this.stats.trianglesInput = 0;
-      this.stats.trianglesTrivialReject = 0;
-      this.stats.trianglesTrivialAccept = 0;
-      this.stats.trianglesClipped = 0;
-      this.stats.trianglesClippedAway = 0;
-      this.stats.trianglesClipOutput = 0;
+      // read once, so a frame is never half one mode and half the other
+      const collectStats = this.collectStats;
+      const wireframe = this.wireframe;
 
-      this.stats.trianglesCulled = 0;
-      this.stats.trianglesRasterized = 0;
-      this.stats.pixelsTested = 0;
-      this.stats.pixelsWritten = 0;
+      if (collectStats) {
+        this.stats.trianglesInput = 0;
+        this.stats.trianglesTrivialReject = 0;
+        this.stats.trianglesTrivialAccept = 0;
+        this.stats.trianglesClipped = 0;
+        this.stats.trianglesClippedAway = 0;
+        this.stats.trianglesClipOutput = 0;
 
-      const timeRenderStart = control.micros();
+        this.stats.trianglesCulled = 0;
+        this.stats.trianglesRasterized = 0;
+        this.stats.pixelsTested = 0;
+        this.stats.pixelsWritten = 0;
+      }
+
+      const timeRenderStart = collectStats ? control.micros() : 0;
       //// frame setup
       // update matrices
       const width = this._target.width;
@@ -874,17 +950,22 @@ namespace C3D {
       scene.updateWorldMatrix();
       camera.updateMatrices(width, height);
       // clear
-      this._frameBuf.fill(scene.background);
-      this._zBuf.fill(2); // infinitely far away
+      this._clear(scene);
+      if (wireframe) {
+        // lines go straight onto the target, so the background has to be there
+        // before the first model
+        this._target.setRows(0, this._frameBuf);
+      }
       //// collect models
-      const timeModelCollectStart = control.micros();
+      const timeModelCollectStart = collectStats ? control.micros() : 0;
       const models = Renderer._getModelsFromScene(scene);
-      const timeModelCollectEnd = control.micros();
-      timeModelCollect = timeModelCollectEnd - timeModelCollectStart;
+      if (collectStats) {
+        timeModelCollect = control.micros() - timeModelCollectStart;
+      }
       modelsVisible = models.length;
       for (const model of models) {
         //// setup
-        const timeModelSetupAndMatsStart = control.micros();
+        const timeModelSetupAndMatsStart = collectStats ? control.micros() : 0;
 
         this._modelPositions = model.mesh.positions;
         this._modelIndices = model.mesh.indices;
@@ -894,19 +975,21 @@ namespace C3D {
         this._fetchMaterials(model); // result stored on class fields
         // frustum cull
         if (Renderer._modelDefinitelyOutsideFrustum(model, camera)) {
-          const timeModelSetupAndMatsEnd = control.micros();
-          timeModelSetupAndMats +=
-            timeModelSetupAndMatsEnd - timeModelSetupAndMatsStart;
+          if (collectStats) {
+            timeModelSetupAndMats +=
+              control.micros() - timeModelSetupAndMatsStart;
+          }
           modelsCulled++;
           continue;
         }
 
-        const timeModelSetupAndMatsEnd = control.micros();
-        timeModelSetupAndMats +=
-          timeModelSetupAndMatsEnd - timeModelSetupAndMatsStart;
+        if (collectStats) {
+          timeModelSetupAndMats +=
+            control.micros() - timeModelSetupAndMatsStart;
+        }
         modelsRendered++;
         // build mvp
-        const timeModelMVPsStart = control.micros();
+        const timeModelMVPsStart = collectStats ? control.micros() : 0;
 
         this._mvpMat4.multiplyAWithB(
           camera.viewProjectionMatrix,
@@ -923,62 +1006,71 @@ namespace C3D {
         this._vertexCount = (model.mesh.positions.length / 3) | 0;
         this._triangleCount = (this._modelIndices.length / 3) | 0;
 
-        const timeModelMVPsEnd = control.micros();
-        timeModelMVPs += timeModelMVPsEnd - timeModelMVPsStart;
+        if (collectStats) {
+          timeModelMVPs += control.micros() - timeModelMVPsStart;
+        }
         //// vertex transform
-        const timeModelVertexTransStart = control.micros();
+        const timeModelVertexTransStart = collectStats ? control.micros() : 0;
 
         this._vertexTransformAndClip();
 
-        const timeModelVertexTransEnd = control.micros();
-        timeModelVertexTrans +=
-          timeModelVertexTransEnd - timeModelVertexTransStart;
+        if (collectStats) {
+          timeModelVertexTrans += control.micros() - timeModelVertexTransStart;
+        }
         //// triangle clipping
-        const timeModelTriangleClipStart = control.micros();
+        const timeModelTriangleClipStart = collectStats ? control.micros() : 0;
 
         this._triangleClipAndFan();
 
-        const timeModelTriangleClipEnd = control.micros();
-        timeModelTriangleClip +=
-          timeModelTriangleClipEnd - timeModelTriangleClipStart;
+        if (collectStats) {
+          timeModelTriangleClip +=
+            control.micros() - timeModelTriangleClipStart;
+        }
         //// projection
-        const timeModelProjectionStart = control.micros();
+        const timeModelProjectionStart = collectStats ? control.micros() : 0;
 
         this._vertexCount = (this._vertexBufCount / VERTEX_STRIDE) | 0;
         this._projection();
         this._triangleCount = (this._indicesBufCount / 3) | 0;
 
-        const timeModelProjectionEnd = control.micros();
-        timeModelProjection +=
-          timeModelProjectionEnd - timeModelProjectionStart;
+        if (collectStats) {
+          timeModelProjection += control.micros() - timeModelProjectionStart;
+        }
         //// rasterize
-        const timeModelRasterizeStart = control.micros();
+        const timeModelRasterizeStart = collectStats ? control.micros() : 0;
 
-        if (this._matType == 2) {
+        if (wireframe) {
+          this._drawWireframe();
+        } else if (this._matType == 2) {
           this._rasterizeTextured();
         } else {
           this._rasterize();
         }
 
-        const timeModelRasterizeEnd = control.micros();
-        timeModelRasterize += timeModelRasterizeEnd - timeModelRasterizeStart;
+        if (collectStats) {
+          timeModelRasterize += control.micros() - timeModelRasterizeStart;
+        }
       }
       // copy framebuffer to target image
-      this._target.setRows(0, this._frameBuf);
+      if (!wireframe) {
+        this._target.setRows(0, this._frameBuf);
+      }
       // collect stats
-      const timeRenderEnd = control.micros();
-      this.stats.timeElapsed = timeRenderEnd - timeRenderStart;
-      this.stats.timeModelCollect = timeModelCollect;
-      this.stats.timeModelSetupAndMats = timeModelSetupAndMats;
-      this.stats.timeModelMVPs = timeModelMVPs;
-      this.stats.timeModelVertexTrans = timeModelVertexTrans;
-      this.stats.timeModelTriangleClip = timeModelTriangleClip;
-      this.stats.timeModelProjection = timeModelProjection;
-      this.stats.timeModelRasterize = timeModelRasterize;
+      if (collectStats) {
+        const timeRenderEnd = control.micros();
+        this.stats.timeElapsed = timeRenderEnd - timeRenderStart;
+        this.stats.timeModelCollect = timeModelCollect;
+        this.stats.timeModelSetupAndMats = timeModelSetupAndMats;
+        this.stats.timeModelMVPs = timeModelMVPs;
+        this.stats.timeModelVertexTrans = timeModelVertexTrans;
+        this.stats.timeModelTriangleClip = timeModelTriangleClip;
+        this.stats.timeModelProjection = timeModelProjection;
+        this.stats.timeModelRasterize = timeModelRasterize;
 
-      this.stats.modelsVisible = modelsVisible;
-      this.stats.modelsRendered = modelsRendered;
-      this.stats.modelsCulled = modelsCulled;
+        this.stats.modelsVisible = modelsVisible;
+        this.stats.modelsRendered = modelsRendered;
+        this.stats.modelsCulled = modelsCulled;
+      }
     }
   }
 

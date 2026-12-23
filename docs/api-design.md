@@ -20,7 +20,7 @@ up:
 | Scene graph: `Object3D` | `C3D_object3d.ts` | Done |
 | Cameras: `Camera`, `PerspectiveCamera`, `OrthographicCamera`, `Frustum` | `C3D_camera.ts` | Done |
 | Geometry and materials: `Mesh`, `Material`, `CullMode`, `SingleColorMaterial`, `FaceColorMaterial`, `TextureMaterial`, `Model` | `C3D_model.ts` | Core done, including `Mesh.box`. The other mesh builders and `fromOBJ` not yet |
-| Scene, renderer: `Scene`, `Renderer`, `RendererStats` | `C3D_renderer.ts` | Core done, unlit: transform, near/far/side clipping, per-model frustum culling, back/front-face culling, float z-buffer, single and per-face colour, perspective-correct textures, stats. Not yet: `wireframe`, `collectStats` gating, `backgroundImage`, removing the per-frame allocations in scene traversal and the clipper |
+| Scene, renderer: `Scene`, `Renderer`, `RendererStats` | `C3D_renderer.ts` | Core done, unlit: transform, near/far/side clipping, per-model frustum culling, back/front-face culling, float z-buffer, single and per-face colour, perspective-correct textures, background image, wireframe, opt-in stats. Not yet: removing the per-frame allocations in scene traversal and the clipper |
 | Lights, shadows, fog | — | Designed (§7), not started |
 | Raycasting | — | Not started |
 | Arcade integration, blocks | — | Not started |
@@ -400,6 +400,17 @@ class Renderer {
     drawShadowMap(light: Light, target: Image, x: number, y: number): void   // debug view of a map
 }
 ```
+
+- **`backgroundImage` is drawn unscaled from the top left, over `background`.** Colour 0 and anything
+  the image doesn't cover show `background`, so any image size works. It's composed on the target
+  with native calls and read back into `_frameBuf`, once per frame.
+- **`wireframe` draws triangle edges instead of filling them,** straight onto the target with
+  `drawLine`. Face culling still applies, but there is no depth test, so nothing hides what's behind
+  it. Edges use the material's colour, or colour 1 for a `TextureMaterial`. Triangles are drawn after
+  clipping, so the edges the clipper adds are visible too.
+- **`collectStats` is off by default.** While it's off, the renderer never reads the clock or writes
+  to `stats`, which keeps the values from the last frame that collected. In wireframe mode the pixel
+  counts are 0.
 
 ---
 
