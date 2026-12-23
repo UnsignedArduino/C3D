@@ -9,6 +9,7 @@
         "C3D_object3d.ts",
         "C3D_camera.ts",
         "C3D_model.ts",
+        "C3D_lights.ts",
         "C3D_renderer.ts",
         "main.ts",
         "README.md",

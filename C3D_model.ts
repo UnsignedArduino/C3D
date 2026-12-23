@@ -306,6 +306,7 @@ namespace C3D {
 
   export abstract class Material {
     cull: CullMode = CullMode.Back;
+    shading: ShadingMode = ShadingMode.Flat;
 
     // pxt needs an explicit constructor for field initializers and super()
     protected constructor() {}

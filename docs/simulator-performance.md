@@ -88,11 +88,29 @@ r0 = s.retval;
    | 115 / 118 | 58 / 113 ms (already degrading) |
    | 128+ | 600–1200 ms |
 
+   A later benchmark did not reproduce the slowdown at 115 / 118. It timed a pxt-style textured span
+   loop (z-test, perspective divide, shade-table lookup) over a 160×120 screen, three runs per size,
+   in Node 26:
+
+   | properties on the frame | time per screen |
+   |---|---|
+   | 60–105 | 0.59–0.68 ms |
+   | 110 | 0.59–0.63 ms |
+   | 115–127 | 0.59–0.61 ms |
+   | 128 / 135 | 6.2–6.7 ms (~10x) |
+
+   So treat 128 as a hard cliff rather than the end of a slope. The cause of the earlier 115 / 118
+   numbers is unknown, and both benchmarks are synthetic loops in Node, so confirm with `tRaster` in
+   the simulator.
+
    C3D's first renderer did the whole pipeline in one `render()` with 202 frame properties; its
    raster stage ran 160 ms against the old renderer's 27 ms for the same pixel count, even though
-   the old one paid a `setPixel` call and two field increments per pixel. **Keep every hot function
-   under ~100 frame properties.** Count them: find the function's `_mk` in `built/binary.js` and
-   count the `: undefined` lines.
+   the old one paid a `setPixel` call and two field increments per pixel. **Aim to keep every hot
+   function under ~100 frame properties.** 100–127 is not slow in itself, but it leaves little room
+   before the cliff, and the compiler's `tmp_N` slots make the count hard to predict from the source.
+   Count them with `node count_frame_properties.js` after a build. It reads the `_mk` functions in
+   `built/binary.js` and includes the ~8 bookkeeping properties (`parent`, `pc`, `retval`...), which
+   count towards the 128 too.
 5. **A whole number in a hot float slot causes stutter.** V8 stores small whole numbers ("Smis")
    differently from decimals. When code it optimized for decimals reads a value that is exactly 0,
    or any other whole number, it can throw that code away ("deopt"), run a slower version and
@@ -401,7 +419,7 @@ array, skipping the wrapper's frame + array stores.
 3. **One function per pipeline stage, each containing its own loops.** Transform, clip, sort,
    rasterize — four big functions, not forty small ones. Triangle setup and the span loop belong in
    the *same* function so no call crosses the per-pixel boundary. But not *one* function for the
-   whole pipeline: past ~120 locals the frame object goes to dictionary mode and everything in it
+   whole pipeline: at 128 properties the frame object goes to dictionary mode and everything in it
    slows ~20x (§1). Four functions is the floor, not just the ceiling.
 4. **Specialised span writers chosen per triangle:** `fillSpanFlat`, `fillSpanTextured`,
    `fillSpanTexturedTransparent` — each a tight integer loop with no conditionals, unrolled 8x with

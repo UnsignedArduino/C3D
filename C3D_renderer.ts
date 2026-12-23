@@ -4,7 +4,8 @@ namespace C3D {
     // drawn over background from the top left, unscaled. colour 0 and anything
     // the image doesn't cover show background
     public backgroundImage: Image = null;
-    // add ambient, fog later
+    public ambient: number = 0.2;
+    // add fog later
 
     // pxt needs an explicit constructor for field initializers
     public constructor() {
@@ -20,6 +21,7 @@ namespace C3D {
     public timeModelCollect = 0;
     public timeModelSetupAndMats = 0;
     public timeModelMVPs = 0;
+    public timeModelShadeFaces = 0;
     public timeModelVertexTrans = 0;
     public timeModelTriangleClip = 0;
     public timeModelProjection = 0;
@@ -72,6 +74,8 @@ namespace C3D {
     private _faceBuf: number[] = []; // holds original triangle indices for materials data
     private _faceBufCount: number = 0;
 
+    private _faceShadeBuf: number[] = []; // holds level << 4 for each original face
+
     private _clipCodeBuf: number[] = []; // holds clip codes for each vertex
     private _clipCodeBufCount: number = 0;
 
@@ -91,6 +95,13 @@ namespace C3D {
     private _matFaceColors: number[];
     private _matTexture: Image;
     private _matTextureBuffer: Buffer;
+
+    // light data
+    private _lights: Light[] = [];
+    private _lightCount: number = 0;
+    private _lightBuf: number[] = []; // x, y, z, i(ntensity)
+    private _lightTransformedBuf: number[] = []; // same as above but per model rotated into
+    private _normalMat: Mat3;
 
     // debug view: draws triangle edges instead of filling them. there is no depth
     // test, but face culling still applies. textured models are drawn in colour 1
@@ -112,21 +123,26 @@ namespace C3D {
       this.stats = new RendererStats();
       // allocate the texture buffer for something small
       this._matTextureBuffer = control.createBuffer(256);
+      this._normalMat = new Mat3();
     }
 
     // for now, breaking code up into functions, even if they are "expensive"
     // they are only at worst per model, if actually bad will inline later
     // get is a static helper for something simple
     // fetch will assign results to class fields, for more complex things
-    private _fetchModels(scene: Scene) {
+    private _fetchModelsAndLights(scene: Scene) {
       // traverse the scene tree for models
       // order doesn't matter because of z buffer
       const stack = this._traverseStack;
       const models = this._models;
+      const lights = this._lights;
       // a throw in the middle of the last frame can leave models behind
       // (models.length = 0 compiles, but crashes the simulator)
       while (models.length > 0) {
         models.pop();
+      }
+      while (lights.length > 0) {
+        lights.pop();
       }
       stack.push(scene);
       while (stack.length > 0) {
@@ -136,10 +152,31 @@ namespace C3D {
         }
         if (obj instanceof Model) {
           models.push(obj);
+        } else if (obj instanceof Light) {
+          lights.push(obj);
         }
         for (const child of obj.children) {
           stack.push(child);
         }
+      }
+    }
+
+    private _flattenLights() {
+      const lightBuf = this._lightBuf;
+      const lights = this._lights;
+      this._lightCount = this._lights.length;
+      for (let i = 0; i < lights.length; i++) {
+        const e = lights[i].worldMatrix.e;
+        const x = e[8];
+        const y = e[9];
+        const z = e[10];
+        const len = Math.sqrt(x * x + y * y + z * z);
+        const inv = len > 0 ? 1 / len : 0;
+        const o = i * LIGHT_STRIDE;
+        lightBuf[o] = x * inv;
+        lightBuf[o + 1] = y * inv;
+        lightBuf[o + 2] = z * inv;
+        lightBuf[o + 3] = lights[i].intensity;
       }
     }
 
@@ -205,6 +242,121 @@ namespace C3D {
       }
       if (model.worldMatrix.determinant3() < 0) {
         this._cullType *= -1;
+      }
+    }
+
+    private _shadeFaces(model: Model, ambient: number) {
+      const faceShadeBuf = this._faceShadeBuf;
+      const faceCount = (model.mesh.indices.length / 3) | 0;
+      const lightBuf = this._lightBuf;
+      const lightTransformedBuf = this._lightTransformedBuf;
+      const lightCount = this._lightCount;
+      const levels = ShadeTable.global.levels;
+
+      if (model.material.shading == ShadingMode.Unlit) {
+        const rows = (levels - 1) << 4;
+        for (let i = 0; i < faceCount; i++) {
+          faceShadeBuf[i] = rows;
+        }
+        return;
+      }
+
+      const m = model.worldMatrix.e;
+      const sx2 = m[0] * m[0] + m[1] * m[1] + m[2] * m[2];
+      const sy2 = m[4] * m[4] + m[5] * m[5] + m[6] * m[6];
+      const sz2 = m[8] * m[8] + m[9] * m[9] + m[10] * m[10];
+      const scale = Math.sqrt(sx2);
+      const uniform =
+        Math.abs(sx2 - sy2) < 1e-6 * sx2 && Math.abs(sx2 - sz2) < 1e-6 * sx2;
+      if (uniform) {
+        // rotate every light into the model's space
+        for (let i = 0; i < lightCount; i++) {
+          const o = i * LIGHT_STRIDE;
+          const Lx = lightBuf[o];
+          const Ly = lightBuf[o + 1];
+          const Lz = lightBuf[o + 2];
+          lightTransformedBuf[o] = (m[0] * Lx + m[1] * Ly + m[2] * Lz) / scale;
+          lightTransformedBuf[o + 1] =
+            (m[4] * Lx + m[5] * Ly + m[6] * Lz) / scale;
+          lightTransformedBuf[o + 2] =
+            (m[8] * Lx + m[9] * Ly + m[10] * Lz) / scale;
+          lightTransformedBuf[o + 3] = lightBuf[o + 3];
+        }
+      } else {
+        // extractNormalMat writes nothing if a scale axis is 0, so don't leave the
+        // last model's matrix in there
+        this._normalMat.identity();
+        model.worldMatrix.extractNormalMat(this._normalMat);
+        const n = this._normalMat.e;
+        // rotate every light into the model's space
+        for (let i = 0; i < lightCount; i++) {
+          const o = i * LIGHT_STRIDE;
+          const Lx = lightBuf[o];
+          const Ly = lightBuf[o + 1];
+          const Lz = lightBuf[o + 2];
+          lightTransformedBuf[o] = n[0] * Lx + n[1] * Ly + n[2] * Lz;
+          lightTransformedBuf[o + 1] = n[3] * Lx + n[4] * Ly + n[5] * Lz;
+          lightTransformedBuf[o + 2] = n[6] * Lx + n[7] * Ly + n[8] * Lz;
+          lightTransformedBuf[o + 3] = lightBuf[o + 3];
+        }
+      }
+
+      const normals = model.mesh.faceNormals;
+
+      if (uniform) {
+        // for every face, sum up all the contributions
+        for (let i = 0; i < faceCount; i++) {
+          const nx = normals[i * 3];
+          const ny = normals[i * 3 + 1];
+          const nz = normals[i * 3 + 2];
+          let b = ambient;
+          for (let j = 0; j < lightCount; j++) {
+            // faceNormal dotted with the light > 0, then add intensity
+            const o = j * LIGHT_STRIDE;
+            const dot =
+              nx * lightTransformedBuf[o] +
+              ny * lightTransformedBuf[o + 1] +
+              nz * lightTransformedBuf[o + 2];
+
+            if (dot > 0) {
+              b += dot * lightTransformedBuf[o + 3];
+            }
+          }
+          // round and clamp
+          let level = (b * (levels - 1) + 0.5) | 0;
+          level = level < 0 ? 0 : level > levels - 1 ? levels - 1 : level;
+          faceShadeBuf[i] = level << 4;
+        }
+      } else {
+        const n = this._normalMat.e;
+        // for every face, sum up all the contributions
+        for (let i = 0; i < faceCount; i++) {
+          const nx = normals[i * 3];
+          const ny = normals[i * 3 + 1];
+          const nz = normals[i * 3 + 2];
+          const tx = n[0] * nx + n[3] * ny + n[6] * nz;
+          const ty = n[1] * nx + n[4] * ny + n[7] * nz;
+          const tz = n[2] * nx + n[5] * ny + n[8] * nz;
+          const len = Math.sqrt(tx * tx + ty * ty + tz * tz);
+          const invLen = len > 0 ? 1 / len : 0;
+          let b = ambient;
+          for (let j = 0; j < lightCount; j++) {
+            // faceNormal dotted with the light > 0, then add intensity
+            const o = j * LIGHT_STRIDE;
+            const dot =
+              nx * lightTransformedBuf[o] +
+              ny * lightTransformedBuf[o + 1] +
+              nz * lightTransformedBuf[o + 2];
+
+            if (dot > 0) {
+              b += dot * invLen * lightTransformedBuf[o + 3];
+            }
+          }
+          // round and clamp
+          let level = (b * (levels - 1) + 0.5) | 0;
+          level = level < 0 ? 0 : level > levels - 1 ? levels - 1 : level;
+          faceShadeBuf[i] = level << 4;
+        }
       }
     }
 
@@ -500,6 +652,8 @@ namespace C3D {
       const cullType = this._cullType;
       const width = this._target.width;
       const height = this._target.height;
+      const shadeTable = ShadeTable.global.table;
+      const faceShadeBuf = this._faceShadeBuf;
       for (let i = 0; i < triangleCount; i++) {
         let i0 = indicesBuf[i * 3];
         let i1 = indicesBuf[i * 3 + 1];
@@ -602,6 +756,8 @@ namespace C3D {
         } else {
           throw "Wrong rasterize call for material";
         }
+        singleOrFaceColor =
+          shadeTable[faceShadeBuf[faceBuf[i]] | singleOrFaceColor];
         for (let x = start; x < end; x++) {
           const longEdgeY = v0y + (x - v0x) * longEdgeDydx;
           if (x == middle) {
@@ -642,7 +798,7 @@ namespace C3D {
     }
 
     private _rasterizeTextured() {
-      // this function is close to the 128 frame properties cliff
+      // btw this function is close to the 128 frame properties cliff
 
       let trianglesCulled = 0;
       let trianglesRasterized = 0;
@@ -660,6 +816,7 @@ namespace C3D {
       const texBuf = this._matTextureBuffer;
       const texWidth = this._matTexture.width;
       const texHeight = this._matTexture.height;
+      const shadeTable = ShadeTable.global.table;
       for (let i = 0; i < triangleCount; i++) {
         let i0 = indicesBuf[i * 3];
         let i1 = indicesBuf[i * 3 + 1];
@@ -811,6 +968,8 @@ namespace C3D {
         const dvwdx = ((v1vw - v0vw) * by - ay * (v2vw - v0vw)) / area2;
         const dvwdy = (ax * (v2vw - v0vw) - (v1vw - v0vw) * bx) / area2;
 
+        const shadeRow = this._faceShadeBuf[this._faceBuf[i]];
+
         for (let x = start; x < end; x++) {
           const longEdgeY = v0y + (x - v0x) * longEdgeDydx;
           if (x == middle) {
@@ -843,7 +1002,7 @@ namespace C3D {
               const c = texBuf[tx * texHeight + ty];
               if (c != 0) {
                 zBuf[j] = z;
-                frameBuf[j] = c;
+                frameBuf[j] = shadeTable[shadeRow | c];
                 pixelsWritten++;
               }
             }
@@ -931,6 +1090,7 @@ namespace C3D {
       let timeModelCollect = 0;
       let timeModelSetupAndMats = 0;
       let timeModelMVPs = 0;
+      let timeModelShadeFaces = 0;
       let timeModelVertexTrans = 0;
       let timeModelTriangleClip = 0;
       let timeModelProjection = 0;
@@ -972,10 +1132,16 @@ namespace C3D {
         // before the first model
         this._target.setRows(0, this._frameBuf);
       }
-      //// collect models
+      //// collect models and lights
       const timeModelCollectStart = collectStats ? control.micros() : 0;
-      this._fetchModels(scene);
+
+      this._fetchModelsAndLights(scene);
       const models = this._models;
+      const lights = this._lights;
+
+      // flatten lights
+      this._flattenLights();
+
       if (collectStats) {
         timeModelCollect = control.micros() - timeModelCollectStart;
       }
@@ -1026,6 +1192,17 @@ namespace C3D {
         if (collectStats) {
           timeModelMVPs += control.micros() - timeModelMVPsStart;
         }
+        //// face shading
+        const timeModelShadeFacesStart = collectStats ? control.micros() : 0;
+
+        // wireframe draws unshaded colours
+        if (!wireframe) {
+          this._shadeFaces(model, scene.ambient);
+        }
+
+        if (collectStats) {
+          timeModelShadeFaces += control.micros() - timeModelShadeFacesStart;
+        }
         //// vertex transform
         const timeModelVertexTransStart = collectStats ? control.micros() : 0;
 
@@ -1072,6 +1249,9 @@ namespace C3D {
       while (models.length > 0) {
         models.pop();
       }
+      while (lights.length > 0) {
+        lights.pop();
+      }
       // copy framebuffer to target image
       if (!wireframe) {
         this._target.setRows(0, this._frameBuf);
@@ -1083,6 +1263,7 @@ namespace C3D {
         this.stats.timeModelCollect = timeModelCollect;
         this.stats.timeModelSetupAndMats = timeModelSetupAndMats;
         this.stats.timeModelMVPs = timeModelMVPs;
+        this.stats.timeModelShadeFaces = timeModelShadeFaces;
         this.stats.timeModelVertexTrans = timeModelVertexTrans;
         this.stats.timeModelTriangleClip = timeModelTriangleClip;
         this.stats.timeModelProjection = timeModelProjection;
@@ -1133,6 +1314,7 @@ namespace C3D {
   ];
 
   const VERTEX_STRIDE = 6; // x, y, z, w, u, v
+  const LIGHT_STRIDE = 4; // x, y, z, i(ntensity)
 
   // Added to projected values so they, and the differences between two vertices,
   // almost never land on an exact whole number. V8 stores those differently from

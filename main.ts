@@ -119,6 +119,7 @@ const letterBox = new C3D.Model(
   new C3D.TextureMaterial(letterTexture),
 );
 letterBox.position.set(-3, 0, 0);
+letterBox.scale.set(0.5, 2, 0.5);
 world.addChild(letterBox);
 
 // uvs from -2 to 2 repeat the texture, including the negative side
@@ -173,6 +174,11 @@ const camera = new C3D.PerspectiveCamera(70, 0.1, 100);
 // const camera = new C3D.OrthographicCamera(10, 0.1, 100);
 camera.position.set(0, 0, 5);
 world.addChild(camera);
+
+const sun = new C3D.DirectionalLight();
+sun.position.set(0, 5, 0);
+sun.lookAt(new C3D.Vec3(0, 0, 0));
+world.addChild(sun);
 
 const renderer = new C3D.Renderer(picture);
 renderer.collectStats = true;
@@ -253,6 +259,7 @@ game.onUpdate(() => {
     `tModelCollect: ${s.timeModelCollect}\n` +
     `tSetupAndMats: ${s.timeModelSetupAndMats}\n` +
     `tMVPs: ${s.timeModelMVPs}\n` +
+    `tShadeFaces: ${s.timeModelShadeFaces}\n` +
     `tVertexTrans: ${s.timeModelVertexTrans}\n` +
     `tTriClip: ${s.timeModelTriangleClip}\n` +
     `tProj: ${s.timeModelProjection}\n` +
@@ -296,6 +303,7 @@ function convertStatTimingsToMs(st: C3D.RendererStats) {
   st.timeModelCollect = convert(st.timeModelCollect);
   st.timeModelSetupAndMats = convert(st.timeModelSetupAndMats);
   st.timeModelMVPs = convert(st.timeModelMVPs);
+  st.timeModelShadeFaces = convert(st.timeModelShadeFaces);
   st.timeModelVertexTrans = convert(st.timeModelVertexTrans);
   st.timeModelTriangleClip = convert(st.timeModelTriangleClip);
   st.timeModelProjection = convert(st.timeModelProjection);

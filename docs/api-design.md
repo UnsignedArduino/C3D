@@ -20,8 +20,9 @@ up:
 | Scene graph: `Object3D` | `C3D_object3d.ts` | Done |
 | Cameras: `Camera`, `PerspectiveCamera`, `OrthographicCamera`, `Frustum` | `C3D_camera.ts` | Done |
 | Geometry and materials: `Mesh`, `Material`, `CullMode`, `SingleColorMaterial`, `FaceColorMaterial`, `TextureMaterial`, `Model` | `C3D_model.ts` | Core done, including `Mesh.box`. The other mesh builders and `fromOBJ` not yet |
-| Scene, renderer: `Scene`, `Renderer`, `RendererStats` | `C3D_renderer.ts` | Core done, unlit: transform, near/far/side clipping, per-model frustum culling, back/front-face culling, float z-buffer, single and per-face colour, perspective-correct textures, background image, wireframe, opt-in stats. Scene traversal and the clipper reuse their scratch arrays |
-| Lights, shadows, fog | — | Designed (§7), not started |
+| Scene, renderer: `Scene`, `Renderer`, `RendererStats` | `C3D_renderer.ts` | Core done: transform, near/far/side clipping, per-model frustum culling, back/front-face culling, float z-buffer, single and per-face colour, perspective-correct textures, flat shading, background image, wireframe, opt-in stats. Scene traversal and the clipper reuse their scratch arrays |
+| Lighting: `ShadeTable`, `ShadingMode`, `Light`, `DirectionalLight` | `C3D_lights.ts` | Ambient, directional lights and `Flat` shading done. `SpotLight`, `PointLight` and Gouraud not yet |
+| Shadows, fog | — | Designed (§7), not started |
 | Raycasting | — | Not started |
 | Arcade integration, blocks | — | Not started |
 
@@ -367,7 +368,9 @@ _indexBuf: number[]
 _faceBuf: number[]     source face index per output triangle
 _zBuf: Buffer          fixed-point depth; clearing it is one fill()
 _frameBuf: Buffer      column-major (x * 120 + y); one setRows to the screen per frame
-_light*: number[]      lights flattened once per frame (§7)
+_faceShadeBuf: number[]  shade-table row (level << 4) per source face of the current model (§7)
+_lightBuf: number[]    strided x y z intensity per light, flattened once per frame (§7)
+_lightTransformedBuf: number[]  _lightBuf with the directions in the current model's space
 
 // only allocated while at least one shadow-casting light is active (§7)
 _baseBuf: Buffer       palette colour before shading, per pixel, column-major like _frameBuf
@@ -376,9 +379,9 @@ _contribBuf: Buffer    one plane per shadow slot (slot * 19200 + pixel): contrib
 _shadowMaps: number[][] light-space depth, one per directional/spot light, six per point light
 ```
 
-`Object3D`, `Mat4` and friends show up in the pipeline exactly twice: when `worldMatrix.e` is read
-into locals before the vertex loop, and when lights are flattened. Nothing below that point calls a
-method.
+`Object3D`, `Mat4` and friends show up in the pipeline only at frame or model scale: when lights are
+flattened, when a model's faces are shaded, and when its matrix is read into locals before the vertex
+loop. Nothing per face, vertex or pixel calls a method.
 
 ### API
 
@@ -418,8 +421,8 @@ class Renderer {
 
 ## 6. Geometry and materials (core done)
 
-Everything in this section draws **unlit**. Each face shows its palette colour, or its texture,
-exactly as stored. Lighting and shadows are added on top of this in §7.
+This section covers the surface's own palette colour or texture. How brightly it is drawn comes from
+lighting and the `shading` field, in §7.
 
 ```ts
 class Mesh {
@@ -448,6 +451,7 @@ class Mesh {
 
 abstract class Material {
     cull: CullMode = CullMode.Back
+    shading: ShadingMode = ShadingMode.Flat   // §7
 }
 enum CullMode {
     Back,     // hide faces pointing away from the camera; the usual choice
@@ -578,7 +582,10 @@ new Model(Mesh.box(), new TextureMaterial(crateImg))     // a texture
 
 ---
 
-## 7. Lighting, shadows and fog (planned)
+## 7. Lighting, shadows and fog (flat directional lighting done)
+
+Built so far: `ShadeTable`, `scene.ambient`, `DirectionalLight`, and the `Unlit` and `Flat` shading
+modes. Spot and point lights, Gouraud, shadows and fog are still designs.
 
 Everything in this section computes one thing: a brightness **level** for each face, vertex or
 pixel. The level selects a row of the shade table, and that row turns the surface's palette colour
@@ -614,6 +621,12 @@ class ShadeTable {
   calls `setRamp` to match. Generating ramps automatically from the palette's RGB values could come
   later, but with only 16 colours, hand-picked ramps look better.
 - **Colour 0 stays transparent** and is never shaded.
+- **The top level draws every colour unchanged,** because each ramp ends in its own colour. `Unlit`
+  faces just use that row, so the rasterizers need no separate path for them.
+- **Short ramps go black sooner.** At the default `ambient` of 0.2 a face turned away from every light
+  lands on level 1 of 7, where ramps of up to 4 entries still round to their first colour (15, black)
+  and 5-entry ramps have moved on. From `ambient` 0.3 (level 2), every default ramp with 3 or more
+  entries has left black.
 - **The renderer reads `table` into a local once per frame**, so a shaded colour costs one buffer
   read.
 - **`levels` is at most 16.** Per-pixel levels are stored as fixed point level × 16 in a byte (see
@@ -637,9 +650,11 @@ enum ShadingMode { Unlit, Flat, Gouraud }
 
 | Mode | When the light is computed | Extra cost per pixel |
 |---|---|---|
-| `Unlit` | Never; the colour is drawn as stored | None |
+| `Unlit` | Never; the colour is drawn as stored | None for a flat colour; one table read per texel |
 | `Flat` | Once per face, from the face normal | None for a flat colour; one table read per texel |
 | `Gouraud` | Once per vertex, then the level is interpolated across the triangle | One add and one table read |
+
+`Gouraud` isn't built yet, and currently draws the same as `Flat`.
 
 Shadows add to these costs only when a shadow-casting light is active (see Shadows).
 
@@ -687,15 +702,27 @@ darkens to.
 
 How lighting runs:
 
-- **Flatten once per frame.** The renderer copies lights into parallel arrays (`_lightType`,
-  `_lightX/Y/Z`, `_lightDirX/Y/Z`, `_lightIntensity`, `_lightRange`, `_lightCosOuter/Inner`,
-  `_lightSlot`). Per-face code then reads plain numbers and switches on an integer. That's why `type`
-  is a field and not an overridden method. `_lightSlot` is the light's shadow slot, or −1.
-- **Light in model space.** For each model, transform each light into the model's local frame once,
-  using the inverse world matrix. Lighting a face is then one dot product against the mesh's
-  precomputed face normal, with no per-face normal transform and no renormalize. This is exact under
-  uniform scale (divide a point or spot light's range by the scale). A model with non-uniform scale
-  falls back to transforming normals with `extractNormalMat` and renormalizing them.
+- **Flatten once per frame.** `_flattenLights` copies the visible lights into one strided array,
+  `_lightBuf`, with `LIGHT_STRIDE` = 4 numbers per light: `x y z intensity`. `x y z` is the unit
+  world-space direction *towards* the light (its local +Z axis), so a face's brightness is a plain dot
+  product with its normal. One strided array matches `_vertexBuf` and costs hot functions one local
+  instead of one per attribute. Loop up to `_lightCount`, because the array never shrinks.
+- **The stride grows with the other light types.** Spot and point lights add type, position, range
+  and the cone's outer and inner cosines, and shadows add the light's shadow slot, or −1. Per-face
+  code then switches on an integer, which is why `type` is a field and not an overridden method.
+- **Light in model space.** For each model, `_shadeFaces` rotates each light direction into the
+  model's local frame once. Lighting a face is then one dot product against the mesh's precomputed
+  face normal. No matrix inverse is needed:
+  - **Uniform scale:** dot the light direction with each column of the world matrix and divide by the
+    scale. This is exact, mirrored models included.
+  - **Non-uniform scale:** use the columns of the normal matrix from `extractNormalMat` instead, and
+    divide each face's result by the length of its transformed normal. That adds one normal transform
+    and one square root per face.
+  - **Spot and point lights** will also need their position in model space, which does take the
+    inverse world matrix, and their range divided by the scale.
+- **One level per source face.** `_shadeFaces` runs before clipping and stores `level << 4` in
+  `_faceShadeBuf`. The rasterizers look it up through `_faceBuf`, so every piece of a clipped triangle
+  gets the same shade. Wireframe skips this stage.
 - **Cost.** Ambient is free. A directional light is one dot product per face (Flat) or per vertex
   (Gouraud). A point light costs about 4–5× a directional one (subtract, length, divide). A spot
   light is a point light plus one more dot product for the cone, with a linear fade between
@@ -999,8 +1026,13 @@ labels. Design this layer before the core API settles.
 
 - **`Mat4.extractNormalMat`'s uniform-scale path returns R/s.** That is the correct normal matrix,
   but normals transformed by it come out with length 1/s, so a model at scale 2 would be lit at half
-  intensity. Lighting in model space (§7) avoids it in the common case. Either have the fast path
-  return R, or make sure every caller renormalizes.
+  intensity. The renderer isn't affected: it lights uniformly scaled models without this matrix (§7), and
+  renormalizes otherwise. Any other caller has to renormalize, or the fast path could return R.
+- **`Mat4.extractNormalMat` leaves `out` untouched when a scale axis is 0.** Set `out` to something
+  sensible first, as `_shadeFaces` does with `identity()`.
+- **Two-sided faces are lit from their front normal only.** With `CullMode.None` or `Front`, a face
+  seen from behind gets the front's brightness. The fix is a second level per face from the negated
+  normal, picked in the rasterizer by the sign of `area2`, allowing for mirrored models.
 - **`OrthographicCamera.frameSphere` only sets `height`.** On a viewport taller than it is wide, the
   sphere can get clipped horizontally, which contradicts the method's comment. It doesn't happen at
   160×120, but shadow maps are square, so check it before directional shadow fitting relies on it.
@@ -1024,8 +1056,8 @@ labels. Design this layer before the core API settles.
 
 1. **Done.** `Object3D` convenience methods and `Mesh.box`.
 2. **Done.** Renderer: transform, near and side clipping over the strided buffer, a flat-colour rasterizer,
-   z-buffer and per-model frustum culling. Unlit only (§6).
-3. `ShadeTable` with the default ramps, `scene.ambient`, `DirectionalLight` and `Flat` shading
+   z-buffer and per-model frustum culling. Unlit only at this step (§5).
+3. **Done.** `ShadeTable` with the default ramps, `scene.ambient`, `DirectionalLight` and `Flat` shading
    (§7). One dot product per face gives most of the visual payoff.
 4. Directional shadows: the depth-only shadow pass, the G-buffers, the resolve pass, `Hard` filter,
    both fits and `OnChange`, plus `drawShadowMap`.

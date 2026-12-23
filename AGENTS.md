@@ -75,13 +75,15 @@ order for everything not yet written. The two companion docs it references:
    face/vertex normals, bounding radius), `Material` with `SingleColorMaterial`, `FaceColorMaterial`
    and `TextureMaterial`, `CullMode`, and `Model` in `C3D_model.ts`. `Mesh.box` is
    written; the other mesh builders and `Model.fromOBJ` aren't yet; see api-design.md §6.
-5. **Scene and renderer (core shipped, unlit)** — `Scene`, `Renderer` and `RendererStats` in
+5. **Scene and renderer (core shipped)** — `Scene`, `Renderer` and `RendererStats` in
    `C3D_renderer.ts`: transform, clipping, frustum and face culling, float z-buffer, single and
-   per-face colour, perspective-correct textures. What's left is in api-design.md's status table and §5. The
+   per-face colour, perspective-correct textures, per-face lighting. What's left is in api-design.md's status table and §5. The
    pipeline is split into one function per stage on purpose: a single function with ~128+ locals
    gets a dictionary-mode frame and runs ~20x slower (simulator-performance.md §1).
-6. **Lights, Arcade integration** — sketched, not yet implemented; see api-design.md §7 and §8 for
-   the intended shapes before adding any of these.
+6. **Lighting (partly shipped)** — `ShadeTable`, `ShadingMode`, `Light` and `DirectionalLight` in
+   `C3D_lights.ts`, with `scene.ambient` and flat shading. Spot and point lights, Gouraud, shadows
+   and fog are designed but not implemented; see api-design.md §7 before adding any of them.
+7. **Arcade integration** — sketched, not yet implemented; see api-design.md §8.
 
 ### Conventions that matter when extending this code
 
