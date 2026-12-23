@@ -351,6 +351,8 @@ namespace C3D {
   export class Model extends Object3D {
     public mesh: Mesh;
     public material: Material;
+    public castShadow: boolean = true;
+    public receiveShadow: boolean = true;
 
     constructor(mesh: Mesh, material: Material = null) {
       super();

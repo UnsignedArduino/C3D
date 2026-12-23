@@ -77,12 +77,14 @@ order for everything not yet written. The two companion docs it references:
    written; the other mesh builders and `Model.fromOBJ` aren't yet; see api-design.md §6.
 5. **Scene and renderer (core shipped)** — `Scene`, `Renderer` and `RendererStats` in
    `C3D_renderer.ts`: transform, clipping, frustum and face culling, float z-buffer, single and
-   per-face colour, perspective-correct textures, per-face lighting. What's left is in api-design.md's status table and §5. The
+   per-face colour, perspective-correct textures, per-face lighting, shadow map and resolve passes. What's left is in api-design.md's status table and §5. The
    pipeline is split into one function per stage on purpose: a single function with ~128+ locals
    gets a dictionary-mode frame and runs ~20x slower (simulator-performance.md §1).
 6. **Lighting (partly shipped)** — `ShadeTable`, `ShadingMode`, `Light` and `DirectionalLight` in
-   `C3D_lights.ts`, with `scene.ambient` and flat shading. Spot and point lights, Gouraud, shadows
-   and fog are designed but not implemented; see api-design.md §7 before adding any of them.
+   `C3D_lights.ts`, with `scene.ambient` and flat shading. Hard shadows from one
+   `DirectionalLight` work too (`DirectionalLightShadow`, fixed bounds, resolved in screen space by the
+   renderer). `View` fit, `OnChange`, spot and point lights, Gouraud and fog are designed but
+   not implemented; see api-design.md §7 before adding any of them.
 7. **Arcade integration** — sketched, not yet implemented; see api-design.md §8.
 
 ### Conventions that matter when extending this code

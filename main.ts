@@ -176,8 +176,10 @@ camera.position.set(0, 0, 5);
 world.addChild(camera);
 
 const sun = new C3D.DirectionalLight();
-sun.position.set(0, 5, 0);
+sun.position.set(-6, 9, -4);
 sun.lookAt(new C3D.Vec3(0, 0, 0));
+sun.castShadow = true;
+sun.shadow.setBounds(new C3D.Vec3(0, -1, 0), 10);
 world.addChild(sun);
 
 const renderer = new C3D.Renderer(picture);
@@ -257,6 +259,7 @@ game.onUpdate(() => {
   const debugStr =
     `tFrame: ${s.timeElapsed}\n` +
     `tModelCollect: ${s.timeModelCollect}\n` +
+    `tShadowMap: ${s.timeShadowMap}\n` +
     `tSetupAndMats: ${s.timeModelSetupAndMats}\n` +
     `tMVPs: ${s.timeModelMVPs}\n` +
     `tShadeFaces: ${s.timeModelShadeFaces}\n` +
@@ -264,6 +267,7 @@ game.onUpdate(() => {
     `tTriClip: ${s.timeModelTriangleClip}\n` +
     `tProj: ${s.timeModelProjection}\n` +
     `tRaster: ${s.timeModelRasterize}\n` +
+    `tResolve: ${s.timeResolve}\n` +
     `pxTest: ${s.pixelsTested}\n` +
     `pxWrite: ${s.pixelsWritten}\n` +
     `tris: ${s.trianglesRasterized} / ${s.trianglesInput}`;
@@ -301,6 +305,8 @@ function convertStatTimingsToMs(st: C3D.RendererStats) {
 
   st.timeElapsed = convert(st.timeElapsed);
   st.timeModelCollect = convert(st.timeModelCollect);
+  st.timeShadowMap = convert(st.timeShadowMap);
+  st.timeResolve = convert(st.timeResolve);
   st.timeModelSetupAndMats = convert(st.timeModelSetupAndMats);
   st.timeModelMVPs = convert(st.timeModelMVPs);
   st.timeModelShadeFaces = convert(st.timeModelShadeFaces);
