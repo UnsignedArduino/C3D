@@ -118,6 +118,10 @@ namespace C3D {
     private _models: Model[] = [];
     private _lights: Light[] = [];
 
+    // master switch for shadows. when false, shadow lights still shine, but
+    // nothing blocks them
+    public shadows: boolean = true;
+
     // debug view: draws triangle edges instead of filling them. there is no depth
     // test, but face culling still applies. textured models are drawn in colour 1
     public wireframe: boolean = false;
@@ -215,7 +219,7 @@ namespace C3D {
       this._collect(scene);
       const models = this._models;
       const lights = this._lights;
-      const shadowLight = shadows.pickLight(lights);
+      const shadowLight = shadows.pickLight(lights, this.shadows);
       const shadowsOn = shadowLight != null && !wireframe;
       lighting.begin(lights, shadowLight);
       if (timed) timer.lap(Lap.ModelCollect);

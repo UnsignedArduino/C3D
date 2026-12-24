@@ -13,11 +13,12 @@ namespace C3D {
       this._scratchMat = new Mat4();
     }
 
-    // the first directional light that casts shadows, or null. the other methods
-    // use the last one picked
-    public pickLight(lights: Light[]): DirectionalLight {
+    // the first directional light that casts shadows, or null if there is none or
+    // shadows are off. the other methods use the last one picked
+    public pickLight(lights: Light[], enabled: boolean): DirectionalLight {
       // forget last frame's light, it may have been removed or turned off
       this._light = null;
+      if (!enabled) return null;
       for (let i = 0; i < lights.length; i++) {
         const light = lights[i];
         if (light instanceof DirectionalLight) {

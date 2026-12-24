@@ -458,8 +458,11 @@ class Renderer {
   `drawLine`. Face culling still applies, but there is no depth test, so nothing hides what's behind
   it. Edges use the material's colour, or colour 1 for a `TextureMaterial`. Triangles are drawn after
   clipping, so the edges the clipper adds are visible too.
-- **Not built yet:** `shadows`, `maxShadowLights`, `drawShadowMap` and `Scene.fog`. For now
-  `_drawShadowMap()` returns the current shadow light's map as a new image, for debugging.
+- **`shadows = false` skips the shadow map and the shadow test.** Shadow lights still shine at full
+  strength, so the picture matches one where no light has `castShadow` set.
+- **Not built yet:** `maxShadowLights`, `drawShadowMap` and `Scene.fog`. For now `_drawShadowMap()`
+  returns the current shadow light's map as a new image, for debugging. It returns `null` when the
+  last frame had no shadow light or `shadows` was off.
 - **`stats.timeShadowMap` and `stats.timeResolve`** time the shadow map and the screen passes
   (`ShadowPass.apply` and `Lighting.resolve`). `timeShadowMap` is 0 on frames without shadows.
 - **`collectStats` is off by default.** While it's off, the renderer never reads the clock or writes
@@ -789,10 +792,10 @@ field on `Scene`).
 **Built so far:** the shadow, main and resolve passes below, for the first visible `DirectionalLight`
 with `castShadow`. Its `shadow` has `mapSize`, `bias`, `slopeBias`, `strength`, `camera` and
 `setBounds`, and models have `castShadow` and `receiveShadow`. The filter is always hard, the fit is
-always fixed, and the map is redrawn every frame.
+always fixed, and the map is redrawn every frame. `renderer.shadows` turns all of it off.
 
-**Not yet:** `View` fit, `ShadowUpdate`, `renderer.shadows`, the public `drawShadowMap`, several shadow
-lights, `PCF2x2`, and spot and point shadows.
+**Not yet:** `View` fit, `ShadowUpdate`, the public `drawShadowMap`, several shadow lights, `PCF2x2`,
+and spot and point shadows.
 
 #### Where the test runs
 
@@ -832,7 +835,8 @@ stages:
    it fails. Then `Lighting.resolve` shades the base colour through the shade table and writes
    `_frameBuf`.
 
-With no shadow-casting lights, stage 1 and `ShadowPass.apply` don't run. The rest is the same (§5).
+With no shadow-casting lights, or with `renderer.shadows` off, stage 1 and `ShadowPass.apply` don't run.
+The rest is the same (§5).
 
 #### Level arithmetic
 
@@ -1125,7 +1129,7 @@ labels. Design this layer before the core API settles.
 3. **Done.** `ShadeTable` with the default ramps, `scene.ambient`, `DirectionalLight` and `Flat` shading
    (§7). One dot product per face gives most of the visual payoff.
 4. **Mostly done.** Directional shadows: the depth-only shadow pass, the G-buffers, the resolve pass,
-   `Hard` filter and `Fixed` fit. Still to do: `View` fit, `OnChange`, `renderer.shadows` and the public
+   `Hard` filter, `Fixed` fit and `renderer.shadows`. Still to do: `View` fit, `OnChange` and the public
    `drawShadowMap`.
 5. The other mesh builders and Gouraud shading, with its per-slot $C_i$ interpolants.
 6. **Done,** ahead of steps 3 to 5. UVs in the vertex stride and the textured rasterizer path (§6).
