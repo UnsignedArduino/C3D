@@ -77,7 +77,7 @@ namespace C3D {
   export class Light extends Object3D {
     type: LightType;
     intensity: number = 1;
-    // castShadow: boolean = false;
+    castShadow: boolean = false;
     // readonly shadow: LightShadow   // always present; the map is allocated on the first frame it's needed
 
     public constructor() {
@@ -86,11 +86,44 @@ namespace C3D {
   }
 
   export class DirectionalLight extends Light {
-    // readonly shadow: DirectionalLightShadow;
+    readonly shadow: DirectionalLightShadow;
 
     public constructor() {
       super();
       this.type = LightType.Directional;
+      this.shadow = new DirectionalLightShadow();
+    }
+  }
+
+  export class DirectionalLightShadow {
+    public mapSize: number = 128;
+    public bias: number = 0.002;
+    public slopeBias: number = 1;
+    public strength: number = 1;
+    public readonly camera: OrthographicCamera;
+    public _map: number[] = [];
+    public _center: Vec3;
+
+    public constructor() {
+      this.camera = new OrthographicCamera(20, -30, 10);
+      this._center = new Vec3();
+      this.setBounds(this._center, 10);
+    }
+
+    // the sphere of the world that gets shadows
+    public setBounds(center: Vec3, radius: number): void {
+      this._center.copy(center);
+      this.camera.height = 2 * radius;
+      this.camera.near = -3 * radius;
+      this.camera.far = radius;
+    }
+
+    public _updateCamera(light: Light): void {
+      const e = this.camera.worldMatrix.copy(light.worldMatrix).e;
+      e[12] = this._center.x;
+      e[13] = this._center.y;
+      e[14] = this._center.z;
+      this.camera.updateMatrices(this.mapSize, this.mapSize);
     }
   }
 }

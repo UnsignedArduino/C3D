@@ -20,9 +20,10 @@ up:
 | Scene graph: `Object3D` | `C3D_object3d.ts` | Done |
 | Cameras: `Camera`, `PerspectiveCamera`, `OrthographicCamera`, `Frustum` | `C3D_camera.ts` | Done |
 | Geometry and materials: `Mesh`, `Material`, `CullMode`, `SingleColorMaterial`, `FaceColorMaterial`, `TextureMaterial`, `Model` | `C3D_model.ts` | Core done, including `Mesh.box`. The other mesh builders and `fromOBJ` not yet |
-| Scene, renderer: `Scene`, `Renderer`, `RendererStats` | `C3D_renderer.ts` | Core done: transform, near/far/side clipping, per-model frustum culling, back/front-face culling, float z-buffer, single and per-face colour, perspective-correct textures, flat shading, background image, wireframe, opt-in stats. Scene traversal and the clipper reuse their scratch arrays |
-| Lighting: `ShadeTable`, `ShadingMode`, `Light`, `DirectionalLight` | `C3D_lights.ts` | Ambient, directional lights and `Flat` shading done. `SpotLight`, `PointLight` and Gouraud not yet |
-| Shadows, fog | — | Designed (§7), not started |
+| Scene, renderer: `Scene`, `Renderer`, `RendererStats` | `C3D_renderer.ts`, with stages in `C3D_geometry.ts`, `C3D_raster.ts` and `C3D_lighting.ts` (§5) | Core done: transform, near/far/side clipping, per-model frustum culling, back/front-face culling, float z-buffer, single and per-face colour, perspective-correct textures, flat shading, shadow map and resolve passes, background image, wireframe, opt-in stats. Scene traversal and the clipper reuse their scratch arrays |
+| Lighting: `ShadeTable`, `ShadingMode`, `Light`, `DirectionalLight`, `DirectionalLightShadow` | `C3D_lights.ts` | Ambient, directional lights and `Flat` shading done. `SpotLight`, `PointLight` and Gouraud not yet |
+| Shadows | `C3D_lights.ts`, `C3D_shadows.ts` | Hard shadows from one directional light with a fixed fit. The rest of step 4 (§11), spot and point shadows and `PCF2x2` not yet |
+| Fog | — | Designed (§7), not started |
 | Raycasting | — | Not started |
 | Arcade integration, blocks | — | Not started |
 
@@ -70,7 +71,11 @@ The public API is objects. Inside the renderer everything is flat arrays. A user
   (plus compiler temps) reach ~128 gets a dictionary-mode frame object in V8, and every local
   access in it slows ~20x. The first single-function `render()` had 202 and rasterized 6x slower
   than the old renderer. Stay under ~100 per hot function; count them in `built/binary.js`
-  (simulator-performance.md §1). A call per model or per triangle (~45 ns) is cheap by comparison.
+  (simulator-performance.md §1). A call per model (~45 ns) is cheap by comparison.
+- **No calls inside a rasterizer's triangle loop either.** One call per triangle to a shared setup
+  function made the rasterizers ~4x slower (5 to 20 ms on 200 cubes), far beyond the cost of the call
+  itself. Give shared per-triangle work its own pass that writes a flat array, like
+  `GeometryStage.setup`.
 - `Math.min`/`Math.max` are user functions here, not shims (~45 ns each). Use ternaries in
   per-column and per-pixel code.
 
@@ -166,7 +171,8 @@ How it works:
   recomposed. `_worldDirty` means the parent changed, so only the world multiply needs to run again.
   When the root of a deep hierarchy moves, nothing below it gets recomposed. The flags are public
   fields rather than a `_markDirty()` method because a field write costs ~0.3 ns and a call costs
-  ~45 ns. Shadow maps (§7) read the same flags to decide whether they need re-rendering.
+  ~45 ns. Shadow maps (§7) can't use them to detect movement, because
+  `updateWorldMatrix` clears them before the shadow pass runs.
 - **Reparenting while keeping the world transform** brings both ancestor chains up to date first.
   `_updateWorldUpward` does this, and it deliberately leaves the dirty flags alone so the next frame's
   update still runs normally. It then decomposes `inverse(parentWorld) · world` back into TRS.
@@ -348,7 +354,7 @@ These are lessons from the old renderer, to build in from day one:
 - **Clip against the side planes too, or use a guard band.** Without one, far-offscreen vertices make
   the edge walk lose precision. This is an internal choice, not a user setting.
 - **The renderer owns its z-buffer.** The target is fixed at construction. The old public, mutable
-  `target` could leave `_zBuf` the wrong size.
+  `target` could leave its z-buffer the wrong size.
 - **Cull per model** with
   `camera.frustum.sphereInFrustum(centre, mesh.boundingRadius * worldMatrix.maxScaleOnAxis())`.
   The old benchmark transformed all 12 000 triangles whether or not they were visible.
@@ -357,26 +363,65 @@ These are lessons from the old renderer, to build in from day one:
 - **Count stats in locals** and write them back once per frame, only when `collectStats` is on. The
   old `this._pixelsTestedThisFrame++` cost two field accesses per pixel.
 
+### Stages
+
+`Renderer.render` only runs the stages in order. Each stage is a class in its own file, and they pass
+results on through flat buffers:
+
+| Stage | File | When | What it does |
+|---|---|---|---|
+| `Lighting.begin` | `C3D_lighting.ts` | per frame | Flattens the lights |
+| `ShadowPass.renderMap` | `C3D_shadows.ts` | per frame, with a shadow light | Draws the shadow map |
+| `Lighting.shadeFaces` | `C3D_lighting.ts` | per model | Level and shadow light's share, per face |
+| `GeometryStage` | `C3D_geometry.ts` | per model | Transform, clip, project, then cull and set up triangles |
+| `Rasterizer.draw` | `C3D_raster.ts` | per model | Writes depth, colour, level and share to the `GBuffer` |
+| `ShadowPass.apply` | `C3D_shadows.ts` | per frame, with a shadow light | Lowers the level of shadowed pixels |
+| `Lighting.resolve` | `C3D_lighting.ts` | per frame | Level and colour to the final colour |
+
+- **Every frame goes through the G-buffer, with or without shadows.** The rasterizers used to have a
+  second copy each that wrote final colours when nothing cast shadows. Dropping those costs ~0.7 ms per
+  frame without shadows and 58 KB, and it means anything that changes a pixel's brightness is one more
+  pass between `draw` and `resolve` that the rasterizers know nothing about.
+- **The shadow pass reuses `GeometryStage`** with the light's camera and map size, so it only has its
+  own depth-only span loop.
+- **Wireframe skips the G-buffer** and draws straight onto the target.
+
 ### Internal data
 
 ```
+// GeometryStage, overwritten by every model
 _vertexBuf: number[]   x y z w  u v per vertex, clip space; u v are 0 without a TextureMaterial.
                        Projection turns these into screen x y, NDC z, 1/w, u/w, v/w.
                        Gouraud will add a level
-_matTextureBuffer: Buffer  the current model's texture, column-major (x * height + y)
-_indexBuf: number[]
+_indicesBuf: number[]
 _faceBuf: number[]     source face index per output triangle
-_zBuf: Buffer          fixed-point depth; clearing it is one fill()
-_frameBuf: Buffer      column-major (x * 120 + y); one setRows to the screen per frame
-_faceShadeBuf: number[]  shade-table row (level << 4) per source face of the current model (§7)
+_triBuf: number[]      corners, gradients and edge slopes per triangle that isn't culled
+_triIntBuf: number[]   its source face, columns and corner offsets, apart from the decimals because V8
+                       stores whole numbers differently
+
+// GBuffer, column-major (x * 120 + y)
+depth: number[]        float NDC depth; 2 means background
+color: Buffer          palette colour before shading
+level: Buffer          level U, fixed point (level × 16), 0..255. ShadowPass.apply lowers it
+contrib: Buffer        the shadow light's contribution C, same format. Several shadow lights will need
+                       one plane per slot (slot * 19200 + pixel)
+
+// Rasterizer
+_matTextureBuffer: Buffer  the current model's texture, column-major (x * height + y)
+
+// Lighting
+_faceLevelBuf: number[]    U per source face of the current model (§7)
+_faceContribBuf: number[]  C per source face of the current model
 _lightBuf: number[]    strided x y z intensity per light, flattened once per frame (§7)
 _lightTransformedBuf: number[]  _lightBuf with the directions in the current model's space
 
-// only allocated while at least one shadow-casting light is active (§7)
-_baseBuf: Buffer       palette colour before shading, per pixel, column-major like _frameBuf
-_levelBuf: Buffer      unshadowed level U per pixel, fixed point (level × 16), unclamped
-_contribBuf: Buffer    one plane per shadow slot (slot * 19200 + pixel): contribution C_i per pixel
-_shadowMaps: number[][] light-space depth, one per directional/spot light, six per point light
+// ShadowPass
+_receiverBiasBuf: number[]  extra shadow bias for each contribution value, rebuilt every frame
+
+// Renderer
+_frameBuf: Buffer      column-major like the GBuffer; one setRows to the screen per frame
+
+Each light keeps its own shadow map in shadow._map: number[], light-space depth.
 ```
 
 `Object3D`, `Mat4` and friends show up in the pipeline only at frame or model scale: when lights are
@@ -413,6 +458,10 @@ class Renderer {
   `drawLine`. Face culling still applies, but there is no depth test, so nothing hides what's behind
   it. Edges use the material's colour, or colour 1 for a `TextureMaterial`. Triangles are drawn after
   clipping, so the edges the clipper adds are visible too.
+- **Not built yet:** `shadows`, `maxShadowLights`, `drawShadowMap` and `Scene.fog`. For now
+  `_drawShadowMap()` returns the current shadow light's map as a new image, for debugging.
+- **`stats.timeShadowMap` and `stats.timeResolve`** time the shadow map and the screen passes
+  (`ShadowPass.apply` and `Lighting.resolve`). `timeShadowMap` is 0 on frames without shadows.
 - **`collectStats` is off by default.** While it's off, the renderer never reads the clock or writes
   to `stats`, which keeps the values from the last frame that collected. In wireframe mode the pixel
   counts are 0.
@@ -557,7 +606,7 @@ new Model(Mesh.box(), new TextureMaterial(crateImg))     // a texture
   regardless of draw order.
 - **The texture is copied out with `getRows` every time a model is drawn,** so editing an image
   animates it with no invalidation call.
-- **`_rasterizeTextured` is a separate function from `_rasterize`,** so flat colours don't pay for
+- **`Rasterizer._drawTextured` is a separate function from `_drawFlat`,** so flat colours don't pay for
   texturing. It's close to the frame size limit (~112 properties when first written, with a ~20x
   slowdown at 128, see simulator-performance.md §1), so count them before adding locals to it.
 - **UV (0, 0) is the top left of the image, and v goes down.** This is a deliberate choice to match
@@ -582,10 +631,11 @@ new Model(Mesh.box(), new TextureMaterial(crateImg))     // a texture
 
 ---
 
-## 7. Lighting, shadows and fog (flat directional lighting done)
+## 7. Lighting, shadows and fog (flat directional lighting and basic shadows done)
 
 Built so far: `ShadeTable`, `scene.ambient`, `DirectionalLight`, and the `Unlit` and `Flat` shading
-modes. Spot and point lights, Gouraud, shadows and fog are still designs.
+modes, plus hard shadows from one directional light. Spot and point lights, Gouraud, the rest of
+shadows and fog are still designs.
 
 Everything in this section computes one thing: a brightness **level** for each face, vertex or
 pixel. The level selects a row of the shade table, and that row turns the surface's palette colour
@@ -702,7 +752,7 @@ darkens to.
 
 How lighting runs:
 
-- **Flatten once per frame.** `_flattenLights` copies the visible lights into one strided array,
+- **Flatten once per frame.** `Lighting.begin` copies the visible lights into one strided array,
   `_lightBuf`, with `LIGHT_STRIDE` = 4 numbers per light: `x y z intensity`. `x y z` is the unit
   world-space direction *towards* the light (its local +Z axis), so a face's brightness is a plain dot
   product with its normal. One strided array matches `_vertexBuf` and costs hot functions one local
@@ -710,7 +760,7 @@ How lighting runs:
 - **The stride grows with the other light types.** Spot and point lights add type, position, range
   and the cone's outer and inner cosines, and shadows add the light's shadow slot, or −1. Per-face
   code then switches on an integer, which is why `type` is a field and not an overridden method.
-- **Light in model space.** For each model, `_shadeFaces` rotates each light direction into the
+- **Light in model space.** For each model, `shadeFaces` rotates each light direction into the
   model's local frame once. Lighting a face is then one dot product against the mesh's precomputed
   face normal. No matrix inverse is needed:
   - **Uniform scale:** dot the light direction with each column of the world matrix and divide by the
@@ -720,8 +770,8 @@ How lighting runs:
     and one square root per face.
   - **Spot and point lights** will also need their position in model space, which does take the
     inverse world matrix, and their range divided by the scale.
-- **One level per source face.** `_shadeFaces` runs before clipping and stores `level << 4` in
-  `_faceShadeBuf`. The rasterizers look it up through `_faceBuf`, so every piece of a clipped triangle
+- **One level per source face.** `shadeFaces` runs before clipping and stores the level × 16 in
+  `_faceLevelBuf`. The rasterizers look it up by source face, so every piece of a clipped triangle
   gets the same shade. Wireframe skips this stage.
 - **Cost.** Ambient is free. A directional light is one dot product per face (Flat) or per vertex
   (Gouraud). A point light costs about 4–5× a directional one (subtract, length, divide). A spot
@@ -735,6 +785,14 @@ Deferred: hemisphere ambient (sky and ground levels mixed by `normal.y`, which w
 field on `Scene`).
 
 ### Shadows
+
+**Built so far:** the shadow, main and resolve passes below, for the first visible `DirectionalLight`
+with `castShadow`. Its `shadow` has `mapSize`, `bias`, `slopeBias`, `strength`, `camera` and
+`setBounds`, and models have `castShadow` and `receiveShadow`. The filter is always hard, the fit is
+always fixed, and the map is redrawn every frame.
+
+**Not yet:** `View` fit, `ShadowUpdate`, `renderer.shadows`, the public `drawShadowMap`, several shadow
+lights, `PCF2x2`, and spot and point shadows.
 
 #### Where the test runs
 
@@ -765,16 +823,16 @@ stages:
    `castShadow` into its map, depth only: transform, clip, and a z-only span loop, with no materials
    and no shading. Casters are culled against the light's frustum, not the view's.
 2. **Main pass.** As in §5, except the span loops also write three things per pixel: the base
-   palette colour into `_baseBuf`, the unshadowed level $U$ into `_levelBuf`, and each shadowed
-   light's contribution $C_i$ into its plane of `_contribBuf`. For Flat faces the level and contributions
+   palette colour into `color`, the unshadowed level $U$ into `level`, and each shadowed
+   light's contribution $C_i$ into its plane of `contrib`. For Flat faces the level and contributions
    are constant per face, but they still have to be written per pixel, after the z-test (and the
    transparency test for textures): a `buf.fill` over the span would overwrite the values of closer
    surfaces that hide part of it. Gouraud interpolates one extra value per shadow slot.
-3. **Resolve pass.** For every pixel: run the shadow tests, compute the final level, shade the base
-   colour through the shade table, and write `_frameBuf`.
+3. **Screen passes.** `ShadowPass.apply` runs the shadow test for every pixel and lowers `level` where
+   it fails. Then `Lighting.resolve` shades the base colour through the shade table and writes
+   `_frameBuf`.
 
-With no shadow-casting lights, stages 1 and 3 don't run, the G-buffers aren't allocated, and the main
-pass writes shaded colour straight to `_frameBuf` as before.
+With no shadow-casting lights, stage 1 and `ShadowPass.apply` don't run. The rest is the same (§5).
 
 #### Level arithmetic
 
@@ -792,8 +850,9 @@ where $s_i \in [0, 1]$ is the pixel's visibility from light $i$ (0 or 1 for `Har
 - **$C_i$ is zero for faces turned away from light $i$, and for pixels out of its range.** The resolve
   skips light $i$ wherever $C_i = 0$, which on typical scenes is about half the screen for a
   directional light and most of it for a local one.
-- **Acne mostly hides itself.** Self-shadowing artefacts appear near grazing angles, where $C_i$ is
-  small, so wrongly subtracting it barely changes the level.
+- **Acne doesn't hide itself.** Self-shadowing artefacts appear near grazing angles, where $C_i$ is
+  small, but with only 8 levels even a small subtraction can visibly change the colour. Receiver bias
+  (see Behaviour) deals with it.
 - **`receiveShadow = false`** makes the main pass fold that model's $C_i$ into $U$ and write
   $C_i = 0$, so the resolve skips its pixels with no extra branch. `Unlit` surfaces behave the same.
 
@@ -880,8 +939,8 @@ ground.castShadow = false                     // a floor almost never shadows an
 - **The names follow three.js:** `light.castShadow`, `light.shadow.*`, and `castShadow` /
   `receiveShadow` on models. Model defaults are `true` (three.js defaults to `false`), so switching a
   light's shadow on is enough to see shadows. Opt out for skyboxes and large floors.
-- **The map is allocated lazily**, the first frame a light with `castShadow` is rendered, and freed
-  when `castShadow` goes false. The memory is visible on `mapSize`: a 128² directional or spot map
+- **The map is allocated lazily**, the first frame a light with `castShadow` is rendered.
+  Freeing it when `castShadow` goes false isn't built yet. The memory is visible on `mapSize`: a 128² directional or spot map
   is 16 384 numbers, a 64² point-light cube is 24 576.
 - **A shadow is a camera.** Each shadow owns a camera with `matrixAutoUpdate = false` that copies the
   light's world matrix, and reuses `updateMatrices` and `frustum` unchanged. Spot shadows take their
@@ -890,10 +949,16 @@ ground.castShadow = false                     // a floor almost never shadows an
   `frameSphere`, then snaps the box to the texel grid so edges don't shimmer as the camera moves.
   The map re-renders whenever the camera moves.
 - **`Fixed` fit** is what makes static scenes cheap. With `OnChange`, the map is only re-rendered
-  when the light moves or a caster inside its frustum has `_localDirty` or `_worldDirty` set
-  this frame (§3).
+  when the light, the shadow settings, the set of casters in its frustum or any caster's world matrix
+  has changed since the map was drawn. The dirty flags can't tell, because `updateWorldMatrix` has
+  already cleared them (§3). `Object3D` needs a counter that goes up whenever `worldMatrix` is
+  rewritten, and the shadow remembers the values it last drew with.
 - **Bias is per caster triangle.** The depth slope is already known at triangle setup in the shadow
   pass, so `bias + slopeBias × slope` is added there and costs nothing per texel.
+- **Receiver bias covers nearly edge-on faces.** A pixel on a steep face can land in a texel filled by
+  a flatter neighbour, which only got that neighbour's small caster bias. So the resolve also allows
+  for the receiving face's own slope. $C_i$ gives the angle to the light, so `_receiverBiasBuf` holds
+  one bias per possible value (one texel × tan, with tan capped at 10), and each pixel costs one lookup.
 - **Point lights store per-face view depth**, not distance. The resolve picks the cube face from the
   largest component of the light-to-pixel vector $\mathbf{v}$ and compares against
   $\max(|v_x|, |v_y|, |v_z|)$, so no `sqrt` is needed. Each face culls casters to its own 90°
@@ -902,7 +967,7 @@ ground.castShadow = false                     // a floor almost never shadows an
 - **`facesPerFrame`** spreads a point light's cube across frames: at 2, a full refresh takes three
   frames. Use it to keep each frame's CPU under the 20 ms yield cliff
   (simulator-performance.md §3).
-- **Shadow slots.** Each shadow-casting light takes one plane of `_contribBuf`. Past
+- **Shadow slots.** Each shadow-casting light takes one plane of `contrib`. Past
   `maxShadowLights`, the shadow lights farthest from the camera render unshadowed that frame.
   Unshadowed lights have no cap.
 - **Point and spot lights only resolve inside their screen rectangle.** The renderer projects the
@@ -1029,13 +1094,13 @@ labels. Design this layer before the core API settles.
   intensity. The renderer isn't affected: it lights uniformly scaled models without this matrix (§7), and
   renormalizes otherwise. Any other caller has to renormalize, or the fast path could return R.
 - **`Mat4.extractNormalMat` leaves `out` untouched when a scale axis is 0.** Set `out` to something
-  sensible first, as `_shadeFaces` does with `identity()`.
+  sensible first, as `shadeFaces` does with `identity()`.
 - **Two-sided faces are lit from their front normal only.** With `CullMode.None` or `Front`, a face
   seen from behind gets the front's brightness. The fix is a second level per face from the negated
   normal, picked in the rasterizer by the sign of `area2`, allowing for mirrored models.
 - **`OrthographicCamera.frameSphere` only sets `height`.** On a viewport taller than it is wide, the
   sphere can get clipped horizontally, which contradicts the method's comment. It doesn't happen at
-  160×120, but shadow maps are square, so check it before directional shadow fitting relies on it.
+  160×120, and shadow maps are square, so they aren't affected either.
 - **`_setParent` silently does nothing when a reparent would create a cycle** (the `throw`s are
   commented out). That is easy to miss while debugging.
 - **Scratch objects are per instance and created lazily** (`Quat._aTemp/_xTemp/_yTemp/_zTemp/_mTemp`,
@@ -1059,8 +1124,9 @@ labels. Design this layer before the core API settles.
    z-buffer and per-model frustum culling. Unlit only at this step (§5).
 3. **Done.** `ShadeTable` with the default ramps, `scene.ambient`, `DirectionalLight` and `Flat` shading
    (§7). One dot product per face gives most of the visual payoff.
-4. Directional shadows: the depth-only shadow pass, the G-buffers, the resolve pass, `Hard` filter,
-   both fits and `OnChange`, plus `drawShadowMap`.
+4. **Mostly done.** Directional shadows: the depth-only shadow pass, the G-buffers, the resolve pass,
+   `Hard` filter and `Fixed` fit. Still to do: `View` fit, `OnChange`, `renderer.shadows` and the public
+   `drawShadowMap`.
 5. The other mesh builders and Gouraud shading, with its per-slot $C_i$ interpolants.
 6. **Done,** ahead of steps 3 to 5. UVs in the vertex stride and the textured rasterizer path (§6).
 7. `SpotLight` and `PointLight` with their shadows, `PCF2x2`, and fog.
@@ -1077,6 +1143,10 @@ changed. After step 4, the order is flexible.
 
 ## 12. Benchmarking
 
+- **`tools/snapshots/snapshots.js` compares two versions of the engine**, pixel by pixel over fixed
+  scenes (`capture`, `diff`) and by frame time (`bench`, `times`). It can build any commit, so there are
+  no stored baselines. Add a scene to `scenes.ts` for anything new that draws. A pure refactor or a
+  caching change should differ by 0 pixels.
 - **The old benchmark scene is a worst case.** It has 1000 unit cubes in a ±5 box with the camera at
   z = 10, which gives ~112 covered pixels per triangle with ~93% of them z-rejected. It measures
   triangle setup and overdraw, not span throughput. Keep a second scene with fewer, larger triangles,
