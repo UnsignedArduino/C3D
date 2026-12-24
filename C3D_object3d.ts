@@ -1,4 +1,6 @@
 namespace C3D {
+  let Object3DWorldStampCounter = 0;
+
   export class Object3D {
     // position, rotation, and scale are the only authoritative state
     public readonly position: Vec3;
@@ -11,6 +13,8 @@ namespace C3D {
     public parent: Object3D;
     public readonly children: Object3D[];
 
+    public _worldStamp: number;
+
     public constructor() {
       this.position = new Vec3();
       this.rotation = new Quat();
@@ -21,6 +25,7 @@ namespace C3D {
       this.parent = null;
       this._trsSnapshot = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
       this.name = "Object3D";
+      this._worldStamp = ++Object3DWorldStampCounter;
     }
 
     // does not change child's local matrix, update their world matrix
@@ -237,15 +242,19 @@ namespace C3D {
           dirty = true;
         }
         if (dirty) {
-          if (this.parent)
+          if (this.parent) {
             this.worldMatrix.multiplyAWithB(
               this.parent.worldMatrix,
               this.localMatrix,
             );
-          else this.worldMatrix.copy(this.localMatrix);
+          } else {
+            this.worldMatrix.copy(this.localMatrix);
+          }
+          this._worldStamp = ++Object3DWorldStampCounter;
         }
       } else {
         dirty = true; // user wrote worldMatrix; children can't trust their cache
+        this._worldStamp = ++Object3DWorldStampCounter;
       }
 
       this._worldDirty = false;

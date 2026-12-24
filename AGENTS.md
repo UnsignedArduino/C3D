@@ -100,8 +100,10 @@ order for everything not yet written. The two companion docs it references:
 6. **Lighting (partly shipped)** — `ShadeTable`, `ShadingMode`, `Light` and `DirectionalLight` in
    `C3D_lights.ts`, with `scene.ambient` and flat shading. Hard shadows from one
    `DirectionalLight` work too (`DirectionalLightShadow`, fixed bounds, resolved in screen space by the
-   renderer). `View` fit, `OnChange`, spot and point lights, Gouraud and fog are designed but
-   not implemented; see api-design.md §7 before adding any of them.
+   renderer). By default the shadow map is only redrawn when something in it changed
+   (`ShadowUpdate.OnChange`), so anything new that affects the map also has to be compared in
+   `LightShadow._checkAndSnapshotDrawn`. `View` fit, spot and point lights, Gouraud and fog are
+   designed but not implemented; see api-design.md §7 before adding any of them.
 7. **Arcade integration** — sketched, not yet implemented; see api-design.md §8.
 
 ### Conventions that matter when extending this code

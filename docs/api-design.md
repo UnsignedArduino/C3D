@@ -21,8 +21,8 @@ up:
 | Cameras: `Camera`, `PerspectiveCamera`, `OrthographicCamera`, `Frustum` | `C3D_camera.ts` | Done |
 | Geometry and materials: `Mesh`, `Material`, `CullMode`, `SingleColorMaterial`, `FaceColorMaterial`, `TextureMaterial`, `Model` | `C3D_model.ts` | Core done, including `Mesh.box`. The other mesh builders and `fromOBJ` not yet |
 | Scene, renderer: `Scene`, `Renderer`, `RendererStats` | `C3D_renderer.ts`, with stages in `C3D_geometry.ts`, `C3D_raster.ts` and `C3D_lighting.ts` (§5) | Core done: transform, near/far/side clipping, per-model frustum culling, back/front-face culling, float z-buffer, single and per-face colour, perspective-correct textures, flat shading, shadow map and resolve passes, background image, wireframe, opt-in stats. Scene traversal and the clipper reuse their scratch arrays |
-| Lighting: `ShadeTable`, `ShadingMode`, `Light`, `DirectionalLight`, `DirectionalLightShadow` | `C3D_lights.ts` | Ambient, directional lights and `Flat` shading done. `SpotLight`, `PointLight` and Gouraud not yet |
-| Shadows | `C3D_lights.ts`, `C3D_shadows.ts` | Hard shadows from one directional light with a fixed fit. The rest of step 4 (§11), spot and point shadows and `PCF2x2` not yet |
+| Lighting: `ShadeTable`, `ShadingMode`, `Light`, `DirectionalLight`, `LightShadow`, `DirectionalLightShadow`, `ShadowUpdate` | `C3D_lights.ts` | Ambient, directional lights and `Flat` shading done. `SpotLight`, `PointLight` and Gouraud not yet |
+| Shadows | `C3D_lights.ts`, `C3D_shadows.ts` | Hard shadows from one directional light with a fixed fit, redrawn only when something changed (`ShadowUpdate`). The rest of step 4 (§11), spot and point shadows and `PCF2x2` not yet |
 | Fog | — | Designed (§7), not started |
 | Raycasting | — | Not started |
 | Arcade integration, blocks | — | Not started |
@@ -173,12 +173,17 @@ How it works:
   fields rather than a `_markDirty()` method because a field write costs ~0.3 ns and a call costs
   ~45 ns. Shadow maps (§7) can't use them to detect movement, because
   `updateWorldMatrix` clears them before the shadow pass runs.
+- **`_worldStamp` tells later stages that a node moved.** `updateWorldMatrix` gives the node a new
+  stamp whenever it rewrites `worldMatrix`. All nodes share one counter, so no two nodes ever have the
+  same stamp, and a saved stamp identifies both the node and where it was. Stamps only say that the
+  matrix was rewritten, not that its values are different.
 - **Reparenting while keeping the world transform** brings both ancestor chains up to date first.
   `_updateWorldUpward` does this, and it deliberately leaves the dirty flags alone so the next frame's
   update still runs normally. It then decomposes `inverse(parentWorld) · world` back into TRS.
   Cycles are rejected before any of this happens.
 - **`matrixAutoUpdate = false`** leaves `worldMatrix` exactly as you wrote it and makes the node's
-  children recompute every frame.
+  children recompute every frame. It also gets a new `_worldStamp` every frame, since there's no way to
+  tell if you changed the matrix, so a shadow caster like this redraws the shadow map every frame.
 
 ### Non-uniform scale
 
@@ -371,7 +376,7 @@ results on through flat buffers:
 | Stage | File | When | What it does |
 |---|---|---|---|
 | `Lighting.begin` | `C3D_lighting.ts` | per frame | Flattens the lights |
-| `ShadowPass.renderMap` | `C3D_shadows.ts` | per frame, with a shadow light | Draws the shadow map |
+| `ShadowPass.renderMap` | `C3D_shadows.ts` | per frame, with a shadow light | Redraws the shadow map if it's out of date (§7) |
 | `Lighting.shadeFaces` | `C3D_lighting.ts` | per model | Level and shadow light's share, per face |
 | `GeometryStage` | `C3D_geometry.ts` | per model | Transform, clip, project, then cull and set up triangles |
 | `Rasterizer.draw` | `C3D_raster.ts` | per model | Writes depth, colour, level and share to the `GBuffer` |
@@ -417,11 +422,13 @@ _lightTransformedBuf: number[]  _lightBuf with the directions in the current mod
 
 // ShadowPass
 _receiverBiasBuf: number[]  extra shadow bias for each contribution value, rebuilt every frame
+_casters: Model[]      models that go in the shadow map, empty between frames
 
 // Renderer
 _frameBuf: Buffer      column-major like the GBuffer; one setRows to the screen per frame
 
-Each light keeps its own shadow map in shadow._map: number[], light-space depth.
+Each light keeps its own shadow map in shadow._map: number[], light-space depth. The shadow._drawn*
+fields next to it hold what that map was drawn with (§7).
 ```
 
 `Object3D`, `Mat4` and friends show up in the pipeline only at frame or model scale: when lights are
@@ -464,7 +471,8 @@ class Renderer {
   returns the current shadow light's map as a new image, for debugging. It returns `null` when the
   last frame had no shadow light or `shadows` was off.
 - **`stats.timeShadowMap` and `stats.timeResolve`** time the shadow map and the screen passes
-  (`ShadowPass.apply` and `Lighting.resolve`). `timeShadowMap` is 0 on frames without shadows.
+  (`ShadowPass.apply` and `Lighting.resolve`). `timeShadowMap` is 0 on frames without shadows,
+  and only covers checking for changes on frames that keep the old map.
 - **`collectStats` is off by default.** While it's off, the renderer never reads the clock or writes
   to `stats`, which keeps the values from the last frame that collected. In wireframe mode the pixel
   counts are 0.
@@ -790,11 +798,12 @@ field on `Scene`).
 ### Shadows
 
 **Built so far:** the shadow, main and resolve passes below, for the first visible `DirectionalLight`
-with `castShadow`. Its `shadow` has `mapSize`, `bias`, `slopeBias`, `strength`, `camera` and
-`setBounds`, and models have `castShadow` and `receiveShadow`. The filter is always hard, the fit is
-always fixed, and the map is redrawn every frame. `renderer.shadows` turns all of it off.
+with `castShadow`. Its `shadow` has `mapSize`, `bias`, `slopeBias`, `strength`, `update`,
+`needsUpdate`, `camera` and `setBounds`, and models have `castShadow` and `receiveShadow`. The filter is
+always hard and the fit is always fixed. All three `ShadowUpdate` modes work, and `renderer.shadows`
+turns all of it off.
 
-**Not yet:** `View` fit, `ShadowUpdate`, the public `drawShadowMap`, several shadow lights, `PCF2x2`,
+**Not yet:** `View` fit, the public `drawShadowMap`, several shadow lights, `PCF2x2`,
 and spot and point shadows.
 
 #### Where the test runs
@@ -892,7 +901,7 @@ class LightShadow {
     strength: number = 1          // 0..1: the fraction of the light a shadow removes
     filter: ShadowFilter = ShadowFilter.Hard
     update: ShadowUpdate = ShadowUpdate.OnChange
-    needsUpdate: boolean = false  // with Manual: re-render once on the next frame
+    needsUpdate: boolean = false  // re-render once on the next frame, in any mode
     readonly camera: Camera       // the light's view; inspect it, don't edit it
 }
 enum ShadowFilter {
@@ -901,8 +910,8 @@ enum ShadowFilter {
 }
 enum ShadowUpdate {
     EveryFrame,   // always re-render the map
-    OnChange,     // re-render when the light, or any caster in its frustum, moved this frame
-    Manual        // re-render only when needsUpdate is set
+    OnChange,     // re-render when something that affects the map changed since it was last drawn
+    Manual        // re-render only when needsUpdate is set, or for a new mapSize
 }
 
 class DirectionalLightShadow extends LightShadow {
@@ -952,11 +961,20 @@ ground.castShadow = false                     // a floor almost never shadows an
 - **`View` fit** frames a sphere around the view camera's frustum from `near` to `distance` with
   `frameSphere`, then snaps the box to the texel grid so edges don't shimmer as the camera moves.
   The map re-renders whenever the camera moves.
-- **`Fixed` fit** is what makes static scenes cheap. With `OnChange`, the map is only re-rendered
-  when the light, the shadow settings, the set of casters in its frustum or any caster's world matrix
-  has changed since the map was drawn. The dirty flags can't tell, because `updateWorldMatrix` has
-  already cleared them (§3). `Object3D` needs a counter that goes up whenever `worldMatrix` is
-  rewritten, and the shadow remembers the values it last drew with.
+- **`Fixed` fit** is what makes static scenes cheap, because moving the view camera doesn't affect the
+  map.
+- **`OnChange` compares with the last draw, not the last frame,** so changes made while shadows were off
+  still count. `_checkAndSnapshotDrawn` checks these, and saves the new values as it goes:
+  - Each caster in the light's frustum: its `_worldStamp` (§3), mesh and `cull`. This also catches
+    casters that were added, removed, hidden, or moved in or out of the frustum.
+  - The shadow camera's view-projection matrix, which covers the light's direction and `setBounds`.
+    Moving a directional light without turning it changes nothing, so it doesn't redraw.
+  - `mapSize`, `bias` and `slopeBias`. `strength` isn't used until after the map is drawn.
+- **Editing a mesh's arrays in place isn't detected.** Set `needsUpdate` afterwards. It works with
+  `OnChange` as well as `Manual`, and is cleared once the map is drawn.
+- **`Manual` still draws the first frame,** and again when `mapSize` changes, since the old map has the
+  wrong size. On other frames it leaves the shadow camera alone too, because `ShadowPass.apply` needs
+  the camera the map was drawn with.
 - **Bias is per caster triangle.** The depth slope is already known at triangle setup in the shadow
   pass, so `bias + slopeBias × slope` is added there and costs nothing per texel.
 - **Receiver bias covers nearly edge-on faces.** A pixel on a steep face can land in a texel filled by
@@ -992,7 +1010,8 @@ real numbers are lower.
 | Extra main-pass writes | ~0.8 ns per byte per drawn pixel: base colour, $U$, and one $C_i$ per slot |
 
 The biggest lever is `OnChange` with a `Fixed` fit: with a static sun over static geometry, the map
-costs nothing most frames and only the resolve is paid.
+costs almost nothing most frames and only the resolve is paid. With 200 static cubes, `timeShadowMap`
+went from ~9–10 ms with `EveryFrame` to ~0.3 ms, which is the check for changes.
 
 #### Later
 
@@ -1129,8 +1148,8 @@ labels. Design this layer before the core API settles.
 3. **Done.** `ShadeTable` with the default ramps, `scene.ambient`, `DirectionalLight` and `Flat` shading
    (§7). One dot product per face gives most of the visual payoff.
 4. **Mostly done.** Directional shadows: the depth-only shadow pass, the G-buffers, the resolve pass,
-   `Hard` filter, `Fixed` fit and `renderer.shadows`. Still to do: `View` fit, `OnChange` and the public
-   `drawShadowMap`.
+   `Hard` filter, `Fixed` fit, `ShadowUpdate` and `renderer.shadows`. Still to do: `View` fit and the
+   public `drawShadowMap`.
 5. The other mesh builders and Gouraud shading, with its per-slot $C_i$ interpolants.
 6. **Done,** ahead of steps 3 to 5. UVs in the vertex stride and the textured rasterizer path (§6).
 7. `SpotLight` and `PointLight` with their shadows, `PCF2x2`, and fog.

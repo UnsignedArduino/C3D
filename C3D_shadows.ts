@@ -7,6 +7,7 @@ namespace C3D {
     private _resolveMat: Mat4;
     private _scratchMat: Mat4;
     private _receiverBiasBuf: number[] = [];
+    private _casters: Model[] = [];
 
     public constructor() {
       this._resolveMat = new Mat4();
@@ -32,25 +33,56 @@ namespace C3D {
       return this._light;
     }
 
-    // leaves its last model in geometry
+    // redraws the map if shadow.update calls for it, otherwise keeps the old one.
+    // a redraw leaves its last model in geometry
     public renderMap(models: Model[], geometry: GeometryStage) {
       const shadow = this._light.shadow;
       const size = shadow.mapSize;
       const map = shadow._map;
+      const casters = this._casters;
+
+      const forced = shadow.needsUpdate || size != shadow._drawnMapSize;
+      if (shadow.update == ShadowUpdate.Manual && !forced) {
+        return;
+      }
+
       shadow._updateCamera(this._light);
-      if (map.length < size * size) map[size * size - 1] = 0;
-      map.fill(1e10); // "nothing here"
+
+      while (casters.length > 0) {
+        // empty out in case of throw
+        casters.pop();
+      }
 
       for (const model of models) {
-        if (!model.castShadow) continue;
-        if (GeometryStage.definitelyOutsideFrustum(model, shadow.camera))
+        if (!model.castShadow) {
           continue;
-        geometry.begin(model, shadow.camera, size, size, false);
-        geometry.transform();
-        geometry.clip();
-        geometry.project();
-        geometry.setup();
-        this._drawDepth(geometry, map, size, shadow.bias, shadow.slopeBias);
+        }
+        if (GeometryStage.definitelyOutsideFrustum(model, shadow.camera)) {
+          continue;
+        }
+        casters.push(model);
+      }
+
+      const changed = shadow._checkAndSnapshotDrawn(casters, shadow.camera);
+
+      if (changed || forced || shadow.update == ShadowUpdate.EveryFrame) {
+        if (map.length < size * size) {
+          map[size * size - 1] = 0;
+        }
+        map.fill(1e10); // "nothing here"
+        for (const model of casters) {
+          geometry.begin(model, shadow.camera, size, size, false);
+          geometry.transform();
+          geometry.clip();
+          geometry.project();
+          geometry.setup();
+          this._drawDepth(geometry, map, size, shadow.bias, shadow.slopeBias);
+        }
+        shadow.needsUpdate = false;
+      }
+
+      while (casters.length > 0) {
+        casters.pop();
       }
     }
 

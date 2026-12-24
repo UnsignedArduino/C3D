@@ -20,7 +20,6 @@ namespace C3D {
 
     public resetToDefault() {
       // shade table copied from https://github.com/WoofWoofCodes/lanterns
-      this.setRamp(0, [0]);
       this.setRamp(0, [0]); // transparent, never shaded
       this.setRamp(1, [15, 12, 11, 13, 1]);
       this.setRamp(2, [15, 10, 2]);
@@ -75,10 +74,11 @@ namespace C3D {
   }
 
   export class Light extends Object3D {
-    type: LightType;
-    intensity: number = 1;
-    castShadow: boolean = false;
-    // readonly shadow: LightShadow   // always present; the map is allocated on the first frame it's needed
+    public type: LightType;
+    public intensity: number = 1;
+    public castShadow: boolean = false;
+    // cannot redeclare fields in STS
+    // public readonly shadow: LightShadow; // always present; the map is allocated on the first frame it's needed
 
     public constructor() {
       super();
@@ -86,7 +86,7 @@ namespace C3D {
   }
 
   export class DirectionalLight extends Light {
-    readonly shadow: DirectionalLightShadow;
+    public readonly shadow: DirectionalLightShadow;
 
     public constructor() {
       super();
@@ -95,16 +95,95 @@ namespace C3D {
     }
   }
 
-  export class DirectionalLightShadow {
+  export enum ShadowUpdate {
+    EveryFrame,
+    OnChange,
+    Manual,
+  }
+
+  export class LightShadow {
     public mapSize: number = 128;
     public bias: number = 0.002;
     public slopeBias: number = 1;
     public strength: number = 1;
-    public readonly camera: OrthographicCamera;
+
+    // cannot redeclare fields in STS
+    // public readonly camera: Camera;
     public _map: number[] = [];
+    // what the map was drawn with for OnChange
+    public _drawnStamps: number[] = [];
+    public _drawnMeshes: Mesh[] = [];
+    public _drawnCulls: CullMode[] = [];
+    public _drawnViewProjection: number[] = [];
+    public _drawnMapSize: number;
+    public _drawnBias: number;
+    public _drawnSlopeBias: number;
+
+    public update: ShadowUpdate = ShadowUpdate.OnChange;
+    // re-render once on the next frame, in any mode. OnChange needs this after
+    // editing a mesh's arrays in place, which it can't detect
+    public needsUpdate: boolean = false;
+
+    public constructor() {}
+
+    public _checkAndSnapshotDrawn(casters: Model[], camera: Camera): boolean {
+      let changed = false;
+      const drawnStamps = this._drawnStamps;
+      const drawnMeshes = this._drawnMeshes;
+      const drawnCulls = this._drawnCulls;
+      const drawnViewProjection = this._drawnViewProjection;
+
+      for (let i = 0; i < casters.length; i++) {
+        const caster = casters[i];
+        if (
+          drawnStamps[i] !== caster._worldStamp ||
+          drawnMeshes[i] !== caster.mesh ||
+          drawnCulls[i] !== caster.material.cull
+        ) {
+          drawnStamps[i] = caster._worldStamp;
+          drawnMeshes[i] = caster.mesh;
+          drawnCulls[i] = caster.material.cull;
+          changed = true;
+        }
+      }
+      while (drawnStamps.length > casters.length) {
+        drawnStamps.pop();
+        drawnMeshes.pop();
+        drawnCulls.pop();
+        changed = true;
+      }
+
+      const e = camera.viewProjectionMatrix.e;
+      for (let i = 0; i < 16; i++) {
+        if (drawnViewProjection[i] !== e[i]) {
+          drawnViewProjection[i] = e[i];
+          changed = true;
+        }
+      }
+
+      if (this._drawnMapSize != this.mapSize) {
+        this._drawnMapSize = this.mapSize;
+        changed = true;
+      }
+      if (this._drawnBias != this.bias) {
+        this._drawnBias = this.bias;
+        changed = true;
+      }
+      if (this._drawnSlopeBias != this.slopeBias) {
+        this._drawnSlopeBias = this.slopeBias;
+        changed = true;
+      }
+
+      return changed;
+    }
+  }
+
+  export class DirectionalLightShadow extends LightShadow {
+    public readonly camera: OrthographicCamera;
     public _center: Vec3;
 
     public constructor() {
+      super();
       this.camera = new OrthographicCamera(20, -30, 10);
       this._center = new Vec3();
       this.setBounds(this._center, 10);
