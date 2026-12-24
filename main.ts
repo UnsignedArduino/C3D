@@ -179,7 +179,8 @@ const sun = new C3D.DirectionalLight();
 sun.position.set(-6, 9, -4);
 sun.lookAt(new C3D.Vec3(0, 0, 0));
 sun.castShadow = true;
-sun.shadow.setBounds(new C3D.Vec3(0, -1, 0), 10);
+// sun.shadow.setBounds(new C3D.Vec3(0, -1, 0), 10);
+sun.shadow.fit = C3D.ShadowFit.View;
 world.addChild(sun);
 
 const renderer = new C3D.Renderer(picture);

@@ -21,8 +21,8 @@ up:
 | Cameras: `Camera`, `PerspectiveCamera`, `OrthographicCamera`, `Frustum` | `C3D_camera.ts` | Done |
 | Geometry and materials: `Mesh`, `Material`, `CullMode`, `SingleColorMaterial`, `FaceColorMaterial`, `TextureMaterial`, `Model` | `C3D_model.ts` | Core done, including `Mesh.box`. The other mesh builders and `fromOBJ` not yet |
 | Scene, renderer: `Scene`, `Renderer`, `RendererStats` | `C3D_renderer.ts`, with stages in `C3D_geometry.ts`, `C3D_raster.ts` and `C3D_lighting.ts` (§5) | Core done: transform, near/far/side clipping, per-model frustum culling, back/front-face culling, float z-buffer, single and per-face colour, perspective-correct textures, flat shading, shadow map and resolve passes, background image, wireframe, opt-in stats. Scene traversal and the clipper reuse their scratch arrays |
-| Lighting: `ShadeTable`, `ShadingMode`, `Light`, `DirectionalLight`, `LightShadow`, `DirectionalLightShadow`, `ShadowUpdate` | `C3D_lights.ts` | Ambient, directional lights and `Flat` shading done. `SpotLight`, `PointLight` and Gouraud not yet |
-| Shadows | `C3D_lights.ts`, `C3D_shadows.ts` | Hard shadows from one directional light with a fixed fit, redrawn only when something changed (`ShadowUpdate`). The rest of step 4 (§11), spot and point shadows and `PCF2x2` not yet |
+| Lighting: `ShadeTable`, `ShadingMode`, `Light`, `DirectionalLight`, `LightShadow`, `DirectionalLightShadow`, `ShadowUpdate`, `ShadowFit` | `C3D_lights.ts` | Ambient, directional lights and `Flat` shading done. `SpotLight`, `PointLight` and Gouraud not yet |
+| Shadows | `C3D_lights.ts`, `C3D_shadows.ts` | Hard shadows from one directional light, following the view camera or fixed in place (`ShadowFit`), redrawn only when something changed (`ShadowUpdate`). Several shadow lights, spot and point shadows and `PCF2x2` not yet |
 | Fog | — | Designed (§7), not started |
 | Raycasting | — | Not started |
 | Arcade integration, blocks | — | Not started |
@@ -467,9 +467,9 @@ class Renderer {
   clipping, so the edges the clipper adds are visible too.
 - **`shadows = false` skips the shadow map and the shadow test.** Shadow lights still shine at full
   strength, so the picture matches one where no light has `castShadow` set.
-- **Not built yet:** `maxShadowLights`, `drawShadowMap` and `Scene.fog`. For now `_drawShadowMap()`
-  returns the current shadow light's map as a new image, for debugging. It returns `null` when the
-  last frame had no shadow light or `shadows` was off.
+- **`drawShadowMap` draws a light's map as it was last drawn,** one pixel per texel, clipped to the
+  image. Call it after `render`, which overwrites its own target. See §7.
+- **Not built yet:** `maxShadowLights` and `Scene.fog`.
 - **`stats.timeShadowMap` and `stats.timeResolve`** time the shadow map and the screen passes
   (`ShadowPass.apply` and `Lighting.resolve`). `timeShadowMap` is 0 on frames without shadows,
   and only covers checking for changes on frames that keep the old map.
@@ -799,12 +799,11 @@ field on `Scene`).
 
 **Built so far:** the shadow, main and resolve passes below, for the first visible `DirectionalLight`
 with `castShadow`. Its `shadow` has `mapSize`, `bias`, `slopeBias`, `strength`, `update`,
-`needsUpdate`, `camera` and `setBounds`, and models have `castShadow` and `receiveShadow`. The filter is
-always hard and the fit is always fixed. All three `ShadowUpdate` modes work, and `renderer.shadows`
-turns all of it off.
+`needsUpdate`, `camera`, `fit`, `distance` and `setBounds`, and models have `castShadow` and
+`receiveShadow`. The filter is always hard. Both `ShadowFit`s and all three `ShadowUpdate` modes work.
+`renderer.shadows` turns all of it off, and `renderer.drawShadowMap` shows a light's map.
 
-**Not yet:** `View` fit, the public `drawShadowMap`, several shadow lights, `PCF2x2`,
-and spot and point shadows.
+**Not yet:** several shadow lights, `PCF2x2`, and spot and point shadows.
 
 #### Where the test runs
 
@@ -921,7 +920,7 @@ class DirectionalLightShadow extends LightShadow {
     setBounds(center: Vec3, radius: number): void   // sets fit to Fixed
 }
 enum ShadowFit {
-    View,     // follow the view camera; re-renders whenever the camera moves
+    View,     // follow the view camera; re-renders when it turns or moves by about a texel
     Fixed     // a fixed world-space sphere; re-renders only when a caster or the light moves
 }
 
@@ -958,11 +957,21 @@ ground.castShadow = false                     // a floor almost never shadows an
 - **A shadow is a camera.** Each shadow owns a camera with `matrixAutoUpdate = false` that copies the
   light's world matrix, and reuses `updateMatrices` and `frustum` unchanged. Spot shadows take their
   fov and far plane from the light; point shadows use six 90° cameras.
-- **`View` fit** frames a sphere around the view camera's frustum from `near` to `distance` with
-  `frameSphere`, then snaps the box to the texel grid so edges don't shimmer as the camera moves.
-  The map re-renders whenever the camera moves.
-- **`Fixed` fit** is what makes static scenes cheap, because moving the view camera doesn't affect the
-  map.
+- **`View` fit** puts a box around the view camera's frustum from `near` to `distance`, fitted to a
+  sphere, then snaps the box to the texel grid so edges don't shimmer as the camera moves. The
+  sphere is the smallest one around that part of the frustum, so its size only depends on the
+  camera's lens, `near` and `distance`, and turning the camera doesn't change the texel size.
+  - Depth along the light is snapped too, so a camera move too small to reach the next texel leaves
+    the matrix exactly as it was, and `OnChange` keeps the map.
+  - **It's the default, and `distance` is the quality setting.** The default 70° camera with
+    `distance = 30` needs a radius of about 35, so a 128² map has texels about 0.55 units wide, against
+    0.16 with `setBounds(center, 10)`. Lower `distance` for small scenes. Past it, surfaces
+    may fall outside the map and render unshadowed.
+  - An `OrthographicCamera` counts from its `near` too, which is −100 by default. Raise `near`, or use
+    `Fixed`.
+  - With `Manual`, the map stays where the camera was when it was last drawn.
+- **`Fixed` fit** uses the sphere from `setBounds`, or radius 10 around the origin without one. It is
+  what makes static scenes cheap, because moving the view camera doesn't affect the map.
 - **`OnChange` compares with the last draw, not the last frame,** so changes made while shadows were off
   still count. `_checkAndSnapshotDrawn` checks these, and saves the new values as it goes:
   - Each caster in the light's frustum: its `_worldStamp` (§3), mesh and `cull`. This also catches
@@ -994,8 +1003,9 @@ ground.castShadow = false                     // a floor almost never shadows an
   Unshadowed lights have no cap.
 - **Point and spot lights only resolve inside their screen rectangle.** The renderer projects the
   light's range sphere once per frame and loops the resolve over that rectangle only.
-- **`renderer.drawShadowMap`** draws a light's map, depth mapped to grey, into an image. It's for
-  checking fit and bias, and isn't meant for gameplay.
+- **`renderer.drawShadowMap`** draws a light's map into an image, from white for the nearest depth in
+  it to black for the farthest. Empty texels leave the image as it was, and a light with no map yet
+  draws nothing. It's for checking fit and bias, and isn't meant for gameplay.
 
 #### Costs
 
@@ -1147,9 +1157,8 @@ labels. Design this layer before the core API settles.
    z-buffer and per-model frustum culling. Unlit only at this step (§5).
 3. **Done.** `ShadeTable` with the default ramps, `scene.ambient`, `DirectionalLight` and `Flat` shading
    (§7). One dot product per face gives most of the visual payoff.
-4. **Mostly done.** Directional shadows: the depth-only shadow pass, the G-buffers, the resolve pass,
-   `Hard` filter, `Fixed` fit, `ShadowUpdate` and `renderer.shadows`. Still to do: `View` fit and the
-   public `drawShadowMap`.
+4. **Done.** Directional shadows: the depth-only shadow pass, the G-buffers, the resolve pass, `Hard`
+   filter, `View` and `Fixed` fit, `ShadowUpdate`, `renderer.shadows` and `drawShadowMap`.
 5. The other mesh builders and Gouraud shading, with its per-slot $C_i$ interpolants.
 6. **Done,** ahead of steps 3 to 5. UVs in the vertex stride and the textured rasterizer path (§6).
 7. `SpotLight` and `PointLight` with their shadows, `PCF2x2`, and fog.

@@ -34,8 +34,8 @@ namespace C3D {
     }
 
     // redraws the map if shadow.update calls for it, otherwise keeps the old one.
-    // a redraw leaves its last model in geometry
-    public renderMap(models: Model[], geometry: GeometryStage) {
+    // a redraw leaves its last model in geometry. view is the camera being rendered
+    public renderMap(models: Model[], geometry: GeometryStage, view: Camera) {
       const shadow = this._light.shadow;
       const size = shadow.mapSize;
       const map = shadow._map;
@@ -46,7 +46,7 @@ namespace C3D {
         return;
       }
 
-      shadow._updateCamera(this._light);
+      shadow._updateCamera(this._light, view);
 
       while (casters.length > 0) {
         // empty out in case of throw
@@ -250,13 +250,18 @@ namespace C3D {
       }
     }
 
-    // the last map drawn, or null. for debugging only, so not optimized at all
-    public debugImage(): Image {
-      if (!this._light) return null;
-      const shadow = this._light.shadow;
-      const size = shadow.mapSize;
+    // the light's map as it was last drawn, nearest to the light in white and
+    // farthest in black. for debugging only, so not optimized at all
+    public static drawMap(
+      shadow: LightShadow,
+      target: Image,
+      left: number,
+      top: number,
+    ) {
+      // not mapSize, that can have changed since
+      const size = shadow._drawnMapSize;
+      if (!size) return; // never drawn
       const map = shadow._map;
-      const result = image.create(size, size);
       let smallestDepth = 1e10;
       let largestDepth = -1e10;
       for (let i = 0; i < size * size; i++) {
@@ -270,11 +275,23 @@ namespace C3D {
       for (let x = 0; x < size; x++) {
         for (let y = 0; y < size; y++) {
           const v = map[x * size + y];
-          if (v >= 1e10) continue; // stays transparent
+          if (v >= 1e10) continue; // stays as it was
           const m = range > 0 ? (v - smallestDepth) / range : 0;
-          result.setPixel(x, y, colors[Math.round(m * (colors.length - 1))]);
+          target.setPixel(
+            left + x,
+            top + y,
+            colors[Math.round(m * (colors.length - 1))],
+          );
         }
       }
+    }
+
+    // the last picked light's map as a new image, or null
+    public debugImage(): Image {
+      if (!this._light) return null;
+      const shadow = this._light.shadow;
+      const result = image.create(shadow.mapSize, shadow.mapSize);
+      ShadowPass.drawMap(shadow, result, 0, 0);
       return result;
     }
   }

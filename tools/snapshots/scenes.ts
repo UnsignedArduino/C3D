@@ -265,6 +265,14 @@ namespace Snapshots {
     shoot("ortho_sun", mainScene(makeSun(false)), ortho);
     shoot("ortho_shadow", mainScene(makeSun(true)), ortho);
 
+    // default bounds: follows the view camera since ShadowFit, fixed before it
+    const follow = new C3D.DirectionalLight();
+    follow.position.set(-6, 9, -4);
+    follow.lookAt(new C3D.Vec3(0, 0, 0));
+    follow.castShadow = true;
+    shoot("default_fit_shadow", mainScene(follow), high);
+    shootMap("default_fit_shadow_map");
+
     renderer.wireframe = true;
     shoot("wire_shadow", mainScene(makeSun(true)), high);
     renderer.wireframe = false;

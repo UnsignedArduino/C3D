@@ -184,7 +184,18 @@ namespace C3D {
       this._gbuffer.clear();
     }
 
-    // the current shadow light's map as a new image, for debugging
+    // debug view of a light's shadow map, one pixel per texel, with its top left
+    // at (x, y). draws nothing where the map is empty, and nothing at all if the
+    // light has no map yet. call it after render, which overwrites its target
+    public drawShadowMap(light: Light, target: Image, x: number, y: number) {
+      if (light instanceof DirectionalLight) {
+        const sun = light as DirectionalLight;
+        ShadowPass.drawMap(sun.shadow, target, x, y);
+      }
+    }
+
+    // the current shadow light's map as a new image. kept for tools/snapshots,
+    // which also has to build against versions without drawShadowMap
     public _drawShadowMap(): Image {
       return this._shadows.debugImage();
     }
@@ -225,7 +236,7 @@ namespace C3D {
       if (timed) timer.lap(Lap.ModelCollect);
 
       if (shadowsOn) {
-        shadows.renderMap(models, geometry);
+        shadows.renderMap(models, geometry, camera);
         if (timed) timer.lap(Lap.ShadowMap);
       }
 
