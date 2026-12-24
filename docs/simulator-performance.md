@@ -108,7 +108,7 @@ r0 = s.retval;
    the old one paid a `setPixel` call and two field increments per pixel. **Aim to keep every hot
    function under ~100 frame properties.** 100–127 is not slow in itself, but it leaves little room
    before the cliff, and the compiler's `tmp_N` slots make the count hard to predict from the source.
-   Count them with `node count_frame_properties.js` after a build. It reads the `_mk` functions in
+   Count them with `node tools/count_frame_properties.js` after a build. It reads the `_mk` functions in
    `built/binary.js` and includes the ~8 bookkeeping properties (`parent`, `pc`, `retval`...), which
    count towards the 128 too.
 5. **A whole number in a hot float slot causes stutter.** V8 stores small whole numbers ("Smis")

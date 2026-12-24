@@ -1,0 +1,276 @@
+// Fixed scenes for comparing two versions of the engine, see snapshots.js. They only
+// use the public API plus _drawShadowMap, so they build against older versions too.
+namespace Snapshots {
+  const HEX = "0123456789abcdef";
+  export const picture = image.create(160, 120);
+  export const renderer = new C3D.Renderer(picture);
+
+  let seed = 1;
+  export function rnd(): number {
+    // Park-Miller, exact in doubles
+    seed = (seed * 16807) % 2147483647;
+    return seed / 2147483647;
+  }
+  export function reseed(s: number) {
+    seed = s;
+  }
+
+  export const letterTexture = img`
+    2 2 2 2 2 2 2 4
+    2 1 1 1 1 1 1 4
+    2 1 f f f f 1 4
+    2 1 f 1 1 1 1 4
+    2 1 f f f 1 1 4
+    2 1 f 1 1 1 1 4
+    2 1 f 1 1 1 1 4
+    2 1 f 1 1 1 1 4
+    2 1 1 1 1 1 1 4
+    8 8 8 8 8 8 8 8
+  `;
+  export const fenceTexture = img`
+    5 5 5 5
+    5 . . 5
+    5 . . 5
+    5 5 5 5
+  `;
+  export const checkerTexture = img`
+    1 c
+    c 7
+  `;
+  export const COLORS = [2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7];
+
+  function dumpImage(name: string, im: Image) {
+    console.log("SNAP " + name + " " + im.width + " " + im.height);
+    for (let x = 0; x < im.width; x++) {
+      let s = "";
+      for (let y = 0; y < im.height; y++) s += HEX.charAt(im.getPixel(x, y));
+      console.log("COL " + s);
+    }
+    console.log("END " + name);
+  }
+
+  export function shoot(name: string, scene: C3D.Scene, cam: C3D.Camera) {
+    renderer.collectStats = true;
+    // twice, so leftovers from the previous scene or frame would show up
+    renderer.render(scene, cam);
+    renderer.render(scene, cam);
+    dumpImage(name, picture);
+    const s = renderer.stats;
+    console.log(
+      "STATS " +
+        name +
+        " " +
+        [
+          s.modelsVisible,
+          s.modelsRendered,
+          s.modelsCulled,
+          s.trianglesInput,
+          s.trianglesTrivialReject,
+          s.trianglesTrivialAccept,
+          s.trianglesClipped,
+          s.trianglesClippedAway,
+          s.trianglesClipOutput,
+          s.trianglesCulled,
+          s.trianglesRasterized,
+          s.pixelsTested,
+          s.pixelsWritten,
+        ].join(","),
+    );
+    pause(1);
+  }
+
+  export function shootMap(name: string) {
+    const m = renderer._drawShadowMap();
+    if (m) dumpImage(name, m);
+  }
+
+  export function makeSun(shadow: boolean): C3D.DirectionalLight {
+    const sun = new C3D.DirectionalLight();
+    sun.position.set(-6, 9, -4);
+    sun.lookAt(new C3D.Vec3(0, 0, 0));
+    sun.castShadow = shadow;
+    sun.shadow.setBounds(new C3D.Vec3(0, -1, 0), 10);
+    return sun;
+  }
+
+  // the scene from main.ts, frozen
+  export function mainScene(sun: C3D.DirectionalLight): C3D.Scene {
+    const w = new C3D.Scene();
+    w.background = 9;
+    const cube = new C3D.Model(
+      C3D.Mesh.box(2, 2, 2),
+      new C3D.FaceColorMaterial(COLORS),
+    );
+    cube.rotation.setFromEuler(0.5, 0.7, 0.3);
+    w.addChild(cube);
+    const letterBox = new C3D.Model(
+      C3D.Mesh.box(2, 2, 2),
+      new C3D.TextureMaterial(letterTexture),
+    );
+    letterBox.position.set(-3, 0, 0);
+    letterBox.scale.set(0.5, 2, 0.5);
+    letterBox.rotation.setFromEuler(0.3, 0.6, 0);
+    w.addChild(letterBox);
+    const fence = new C3D.Model(
+      new C3D.Mesh(
+        [-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0],
+        [0, 1, 2, 0, 2, 3],
+        [-2, 2, 2, 2, 2, -2, -2, -2],
+      ),
+      new C3D.TextureMaterial(fenceTexture, C3D.CullMode.None),
+    );
+    fence.position.set(3, 0, 0);
+    w.addChild(fence);
+    const behind = new C3D.Model(
+      C3D.Mesh.box(),
+      new C3D.SingleColorMaterial(2),
+    );
+    behind.position.set(3, 0, -2);
+    w.addChild(behind);
+    const floor = new C3D.Model(
+      new C3D.Mesh(
+        [-20, -2, 20, 20, -2, 20, 20, -2, -20, -20, -2, -20],
+        [0, 1, 2, 0, 2, 3],
+        [0, 10, 10, 10, 10, 0, 0, 0],
+      ),
+      new C3D.TextureMaterial(checkerTexture),
+    );
+    w.addChild(floor);
+    if (sun) w.addChild(sun);
+    return w;
+  }
+
+  export function cubes(
+    count: number,
+    spread: number,
+    sun: C3D.DirectionalLight,
+  ): C3D.Scene {
+    reseed(12345);
+    const w = new C3D.Scene();
+    w.background = 15;
+    const mesh = C3D.Mesh.box(1, 1, 1);
+    const mats: C3D.Material[] = [
+      new C3D.FaceColorMaterial(COLORS),
+      new C3D.TextureMaterial(letterTexture),
+      new C3D.SingleColorMaterial(1),
+      new C3D.TextureMaterial(checkerTexture),
+    ];
+    for (let i = 0; i < count; i++) {
+      const m = new C3D.Model(mesh, mats[i % 4]);
+      m.position.set(
+        (rnd() - 0.5) * spread,
+        (rnd() - 0.5) * spread,
+        (rnd() - 0.5) * spread,
+      );
+      m.rotation.setFromEuler(rnd() * 6, rnd() * 6, rnd() * 6);
+      w.addChild(m);
+    }
+    if (sun) w.addChild(sun);
+    return w;
+  }
+
+  export function cam(
+    x: number,
+    y: number,
+    z: number,
+    tx: number,
+    ty: number,
+    tz: number,
+  ): C3D.PerspectiveCamera {
+    const c = new C3D.PerspectiveCamera(70, 0.1, 100);
+    c.position.set(x, y, z);
+    c.lookAt(new C3D.Vec3(tx, ty, tz));
+    c.updateWorldMatrix(true);
+    return c;
+  }
+
+  // mirrored, unevenly scaled, unlit, opted-out and inside-out models
+  export function oddScene(sun: C3D.DirectionalLight): C3D.Scene {
+    const w = new C3D.Scene();
+    w.background = 0;
+    const bg = image.create(100, 70);
+    for (let x = 0; x < 100; x++)
+      for (let y = 0; y < 70; y++)
+        bg.setPixel(x, y, (x >> 3) % 3 == 0 ? 0 : ((y >> 3) % 14) + 1);
+    w.backgroundImage = bg;
+    w.ambient = 0.3;
+    const mats: C3D.Material[] = [
+      new C3D.FaceColorMaterial(COLORS),
+      new C3D.TextureMaterial(letterTexture),
+      new C3D.SingleColorMaterial(1),
+      new C3D.TextureMaterial(checkerTexture),
+      new C3D.SingleColorMaterial(5),
+      new C3D.TextureMaterial(letterTexture, C3D.CullMode.Front),
+    ];
+    mats[3].shading = C3D.ShadingMode.Unlit;
+    mats[4].shading = C3D.ShadingMode.Unlit;
+    for (let i = 0; i < 6; i++) {
+      const m = new C3D.Model(C3D.Mesh.box(1.4, 1.4, 1.4), mats[i]);
+      m.position.set(((i % 3) - 1) * 2.4, i < 3 ? 1.2 : -1, i < 3 ? 0 : 1);
+      m.rotation.setFromEuler(0.4 + i * 0.3, 0.2 + i * 0.5, 0.1 * i);
+      if (i == 0) m.scale.set(-1, 1, 1);
+      if (i == 1) m.scale.set(0.4, 1.5, 0.9);
+      if (i == 2) m.receiveShadow = false;
+      if (i == 5) m.castShadow = false;
+      w.addChild(m);
+    }
+    const floor = new C3D.Model(
+      C3D.Mesh.box(12, 0.5, 12),
+      new C3D.SingleColorMaterial(7),
+    );
+    floor.position.set(0, -2.5, 0);
+    w.addChild(floor);
+    if (sun) w.addChild(sun);
+    return w;
+  }
+
+  export function runAll() {
+    const front = cam(0, 0, 5, 0, 0, 0);
+    const high = cam(4, 5, 6, 0, -1, 0);
+    const low = cam(0, -1.7, 3, -1, -1.2, -3); // near-plane clipping
+
+    shoot("main_nolight", mainScene(null), front);
+    shoot("main_sun", mainScene(makeSun(false)), front);
+    shoot("main_shadow", mainScene(makeSun(true)), front);
+    shootMap("main_shadow_map");
+    shoot("main_high_sun", mainScene(makeSun(false)), high);
+    shoot("main_high_shadow", mainScene(makeSun(true)), high);
+    shoot("main_low_sun", mainScene(makeSun(false)), low);
+    shoot("main_low_shadow", mainScene(makeSun(true)), low);
+
+    shoot("cubes_sun", cubes(200, 9, makeSun(false)), front);
+    shoot("cubes_shadow", cubes(200, 9, makeSun(true)), front);
+    shootMap("cubes_shadow_map");
+
+    shoot("odd_sun", oddScene(makeSun(false)), high);
+    const half = makeSun(true);
+    half.shadow.strength = 0.5;
+    half.shadow.mapSize = 64;
+    shoot("odd_shadow_half", oddScene(half), high);
+    shootMap("odd_shadow_half_map");
+
+    // two lights, brighter than full, only the second in the list casts
+    const fill = makeSun(false);
+    fill.position.set(5, 4, 8);
+    fill.lookAt(new C3D.Vec3(0, 0, 0));
+    fill.intensity = 0.8;
+    const two = mainScene(makeSun(true));
+    two.addChild(fill);
+    shoot("two_lights_shadow", two, high);
+
+    const ortho = new C3D.OrthographicCamera(9, -50, 50);
+    ortho.position.set(3, 3, 3);
+    ortho.lookAt(new C3D.Vec3(0, 0, 0));
+    ortho.updateWorldMatrix(true);
+    shoot("ortho_sun", mainScene(makeSun(false)), ortho);
+    shoot("ortho_shadow", mainScene(makeSun(true)), ortho);
+
+    renderer.wireframe = true;
+    shoot("wire_shadow", mainScene(makeSun(true)), high);
+    renderer.wireframe = false;
+    // back to unshadowed after shadowed and wireframe frames
+    shoot("after_all", mainScene(makeSun(false)), front);
+
+    console.log("ALLDONE");
+  }
+}

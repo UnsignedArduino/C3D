@@ -1,0 +1,77 @@
+// main.ts of the benchmark build
+namespace Bench {
+  function median(a: number[]): number {
+    a.sort((x, y) => x - y);
+    return a[a.length >> 1];
+  }
+  export function run(name: string, sc: C3D.Scene, cam: C3D.Camera) {
+    const r = Snapshots.renderer;
+    r.collectStats = true;
+    const total: number[] = [];
+    const shade: number[] = [];
+    const clip: number[] = [];
+    const raster: number[] = [];
+    const map: number[] = [];
+    const resolve: number[] = [];
+    for (let i = 0; i < 140; i++) {
+      // move a little so it isn't the same floats every frame
+      cam.position.x += i & 1 ? 0.013 : -0.0127;
+      cam.updateWorldMatrix(true);
+      pause(1); // start every frame with a fresh 20 ms yield budget
+      r.render(sc, cam);
+      if (i < 40) continue;
+      const s = r.stats;
+      total.push(s.timeElapsed);
+      shade.push(s.timeModelShadeFaces);
+      clip.push(
+        s.timeModelVertexTrans +
+          s.timeModelTriangleClip +
+          s.timeModelProjection,
+      );
+      raster.push(s.timeModelRasterize);
+      map.push(s.timeShadowMap);
+      resolve.push(s.timeResolve);
+    }
+    console.log(
+      "BENCH " +
+        [
+          name,
+          median(total),
+          median(shade),
+          median(clip),
+          median(raster),
+          median(map),
+          median(resolve),
+          total[Math.floor(total.length * 0.95)],
+          total[total.length - 1],
+        ].join(" "),
+    );
+  }
+}
+scene.setBackgroundImage(Snapshots.picture);
+control.runInParallel(() => {
+  pause(500);
+  for (let round = 0; round < 4; round++) {
+    Bench.run(
+      "main_sun",
+      Snapshots.mainScene(Snapshots.makeSun(false)),
+      Snapshots.cam(4, 5, 6, 0, -1, 0),
+    );
+    Bench.run(
+      "main_shadow",
+      Snapshots.mainScene(Snapshots.makeSun(true)),
+      Snapshots.cam(4, 5, 6, 0, -1, 0),
+    );
+    Bench.run(
+      "cubes200_sun",
+      Snapshots.cubes(200, 9, Snapshots.makeSun(false)),
+      Snapshots.cam(0, 0, 9, 0, 0, 0),
+    );
+    Bench.run(
+      "cubes200_shadow",
+      Snapshots.cubes(200, 9, Snapshots.makeSun(true)),
+      Snapshots.cam(0, 0, 9, 0, 0, 0),
+    );
+  }
+  console.log("ALLDONE");
+});

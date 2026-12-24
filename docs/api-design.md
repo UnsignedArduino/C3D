@@ -1143,6 +1143,10 @@ changed. After step 4, the order is flexible.
 
 ## 12. Benchmarking
 
+- **`tools/snapshots/snapshots.js` compares two versions of the engine**, pixel by pixel over fixed
+  scenes (`capture`, `diff`) and by frame time (`bench`, `times`). It can build any commit, so there are
+  no stored baselines. Add a scene to `scenes.ts` for anything new that draws. A pure refactor or a
+  caching change should differ by 0 pixels.
 - **The old benchmark scene is a worst case.** It has 1000 unit cubes in a ±5 box with the camera at
   z = 10, which gives ~112 covered pixels per triangle with ~93% of them z-rejected. It measures
   triangle setup and overdraw, not span throughput. Keep a second scene with fewer, larger triangles,

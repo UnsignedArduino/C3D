@@ -28,11 +28,11 @@ mkc build -j   # run this specifically to check that a build succeeds
 reload, so `mkc build -j` is only needed when an explicit build check is wanted (e.g. before wrapping
 up a change) rather than for routine edits.
 
-Format with Biome (via `pnpm`; run `pnpm install` once on a fresh clone) after editing any root `.ts`
-file, and before committing:
+Format with Biome (via `pnpm`; run `pnpm install` once on a fresh clone) after editing any root
+or `tools/` `.ts` file, and before committing:
 
 ```bash
-pnpm format         # formats the root *.ts files in place
+pnpm format         # formats the root and tools/ *.ts files in place
 pnpm format:check   # reports unformatted files without changing them
 ```
 
@@ -41,6 +41,19 @@ hand-aligned layout, put `// biome-ignore format: <reason>` above it. All text f
 
 To view output: make sure `mkc serve` is running, open `127.0.0.1:7001` with the chrome-devtools MCP,
 read `console.log` output via the console tools, and take a screenshot to confirm visual output.
+
+To check that a change doesn't alter what gets drawn, or how fast, compare it with a commit from before
+it. Needs `mkc serve` running and a browser to open the URL that `capture` and `bench` print:
+
+```bash
+node tools/snapshots/snapshots.js capture before --ref master   # fixed scenes, from a commit
+node tools/snapshots/snapshots.js capture after                 # same, from the working tree
+node tools/snapshots/snapshots.js diff before after             # exits 1 if any pixel or count differs
+node tools/snapshots/snapshots.js bench after                   # frame times; compare with `times`
+node tools/count_frame_properties.js                            # after a build, flags functions near 128
+```
+
+Results go to `built/snapshots/`. `tools/` isn't in `pxt.json`, so it never ships with the extension.
 
 `test.ts` is where local-only test/benchmark code goes — per `pxt.json`'s `testFiles`, it never ships
 with the extension. `tsconfig.json` targets ES5 with `noImplicitAny` on but
