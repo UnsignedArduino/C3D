@@ -1,9 +1,9 @@
 namespace C3D {
-  // Everything shadows do in a frame: pick the light, draw the scene's depth as
-  // that light sees it, then take the light's share off every pixel it can't
-  // reach. The settings live on the light (DirectionalLightShadow).
+  // Everything shadows do in a frame: pick the lights, draw the scene's depth as
+  // each one sees it, then take a light's share off every pixel it can't reach.
+  // The settings live on the light (DirectionalLightShadow).
   export class ShadowPass {
-    private _light: DirectionalLight = null;
+    private _lights: DirectionalLight[] = []; // a light's index is its slot
     private _resolveMat: Mat4;
     private _scratchMat: Mat4;
     private _receiverBiasBuf: number[] = [];
@@ -14,29 +14,47 @@ namespace C3D {
       this._scratchMat = new Mat4();
     }
 
-    // the first directional light that casts shadows, or null if there is none or
-    // shadows are off. the other methods use the last one picked
-    public pickLight(lights: Light[], enabled: boolean): DirectionalLight {
-      // forget last frame's light, it may have been removed or turned off
-      this._light = null;
-      if (!enabled) return null;
-      for (let i = 0; i < lights.length; i++) {
+    // the first directional lights that cast shadows, up to max. empty if there are
+    // none or shadows are off. lights is in Renderer._collect's order, which visits
+    // the last added child first, so going backwards favours lights added earlier.
+    // the other methods use the last ones picked
+    public pickLights(
+      lights: Light[],
+      enabled: boolean,
+      max: number,
+    ): DirectionalLight[] {
+      const picked = this._lights;
+      // forget last frame's lights, they may have been removed or turned off
+      while (picked.length > 0) {
+        picked.pop();
+      }
+      if (!enabled) return picked;
+      for (let i = lights.length - 1; i >= 0 && picked.length < max; i--) {
         const light = lights[i];
         if (light instanceof DirectionalLight) {
           const sun = light as DirectionalLight;
-          if (sun.castShadow) {
-            this._light = sun;
-            break;
-          }
+          if (sun.castShadow) picked.push(sun);
         }
       }
-      return this._light;
+      return picked;
     }
 
-    // redraws the map if shadow.update calls for it, otherwise keeps the old one.
-    // a redraw leaves its last model in geometry. view is the camera being rendered
-    public renderMap(models: Model[], geometry: GeometryStage, view: Camera) {
-      const shadow = this._light.shadow;
+    // brings every picked light's map up to date. a redraw leaves its last model in
+    // geometry. view is the camera being rendered
+    public renderMaps(models: Model[], geometry: GeometryStage, view: Camera) {
+      for (const light of this._lights) {
+        this._renderMap(light, models, geometry, view);
+      }
+    }
+
+    // redraws the map if shadow.update calls for it, otherwise keeps the old one
+    private _renderMap(
+      light: DirectionalLight,
+      models: Model[],
+      geometry: GeometryStage,
+      view: Camera,
+    ) {
+      const shadow = light.shadow;
       const size = shadow.mapSize;
       const map = shadow._map;
       const casters = this._casters;
@@ -46,7 +64,7 @@ namespace C3D {
         return;
       }
 
-      shadow._updateCamera(this._light, view);
+      shadow._updateCamera(light, view);
 
       while (casters.length > 0) {
         // empty out in case of throw
@@ -149,9 +167,20 @@ namespace C3D {
       }
     }
 
-    // lowers the G-buffer's level wherever the light is blocked
+    // lowers the G-buffer's level wherever a picked light is blocked
     public apply(camera: Camera, gbuffer: GBuffer) {
-      const shadow = this._light.shadow;
+      for (let slot = 0; slot < this._lights.length; slot++) {
+        this._applyLight(this._lights[slot], slot, camera, gbuffer);
+      }
+    }
+
+    private _applyLight(
+      light: DirectionalLight,
+      slot: number,
+      camera: Camera,
+      gbuffer: GBuffer,
+    ) {
+      const shadow = light.shadow;
       const map = shadow._map;
       const size = shadow.mapSize;
       const maxLevel = ShadeTable.global.levels - 1;
@@ -162,6 +191,7 @@ namespace C3D {
       const contribBuf = gbuffer.contrib;
       const width = gbuffer.width;
       const height = gbuffer.height;
+      const plane = slot * width * height; // where this light's contribs start
 
       // 1. Pixel → NDC, the −1 to 1 coordinates used after projection
       // 2. NDC → world, using the inverse of the camera's view-projection
@@ -207,9 +237,10 @@ namespace C3D {
       const receiverBiasBuf = this._receiverBiasBuf;
       const cam = shadow.camera;
       const texelDepth = ((cam.height / size) * 2) / (cam.far - cam.near);
-      const fullContrib =
-        maxLevel * 16 * this._light.intensity * shadow.strength;
-      for (let c = 0; c < 256; c++) {
+      const fullContrib = maxLevel * 16 * light.intensity * shadow.strength;
+      // the brightest contrib is fullContrib rounded, plus one to spare
+      const biasCount = (fullContrib | 0) + 3;
+      for (let c = 0; c < biasCount; c++) {
         let cos = fullContrib > 0 ? c / fullContrib : 1;
         if (cos > 1) cos = 1;
         let tan = cos > 0 ? Math.sqrt(1 - cos * cos) / cos : 10;
@@ -227,7 +258,7 @@ namespace C3D {
           const z = zBuf[j];
           if (z < 2) {
             // 2 = background
-            const contrib = contribBuf[j];
+            const contrib = contribBuf[plane + j];
             if (contrib > 0) {
               const invW = 1 / (cw + m32 * z);
               const tx = (cx + m02 * z) * invW;
@@ -286,10 +317,10 @@ namespace C3D {
       }
     }
 
-    // the last picked light's map as a new image, or null
+    // the first picked light's map as a new image, or null
     public debugImage(): Image {
-      if (!this._light) return null;
-      const shadow = this._light.shadow;
+      if (this._lights.length == 0) return null;
+      const shadow = this._lights[0].shadow;
       const result = image.create(shadow.mapSize, shadow.mapSize);
       ShadowPass.drawMap(shadow, result, 0, 0);
       return result;

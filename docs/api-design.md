@@ -22,7 +22,7 @@ up:
 | Geometry and materials: `Mesh`, `Material`, `CullMode`, `SingleColorMaterial`, `FaceColorMaterial`, `TextureMaterial`, `Model` | `C3D_model.ts` | Core done, including `Mesh.box`, `plane`, `sphere`, `cylinder` and `cone`. `fromHeightmap` and `fromOBJ` not yet |
 | Scene, renderer: `Scene`, `Renderer`, `RendererStats` | `C3D_renderer.ts`, with stages in `C3D_geometry.ts`, `C3D_raster.ts` and `C3D_lighting.ts` (§5) | Core done: transform, near/far/side clipping, per-model frustum culling, back/front-face culling, float z-buffer, single and per-face colour, perspective-correct textures, flat shading, shadow map and resolve passes, background image, wireframe, opt-in stats. Scene traversal and the clipper reuse their scratch arrays |
 | Lighting: `ShadeTable`, `ShadingMode`, `Light`, `DirectionalLight`, `LightShadow`, `DirectionalLightShadow`, `ShadowUpdate`, `ShadowFit` | `C3D_lights.ts` | Ambient, directional lights and `Flat` shading done. `SpotLight`, `PointLight` and Gouraud not yet |
-| Shadows | `C3D_lights.ts`, `C3D_shadows.ts` | Hard shadows from one directional light, following the view camera or fixed in place (`ShadowFit`), redrawn only when something changed (`ShadowUpdate`). Several shadow lights, spot and point shadows and `PCF2x2` not yet |
+| Shadows | `C3D_lights.ts`, `C3D_shadows.ts` | Hard shadows from several directional lights at once (`maxShadowLights`), following the view camera or fixed in place (`ShadowFit`), redrawn only when something changed (`ShadowUpdate`). Spot and point shadows and `PCF2x2` not yet |
 | Fog | — | Designed (§7), not started |
 | Raycasting | — | Not started |
 | Arcade integration, blocks | — | Not started |
@@ -376,10 +376,10 @@ results on through flat buffers:
 | Stage | File | When | What it does |
 |---|---|---|---|
 | `Lighting.begin` | `C3D_lighting.ts` | per frame | Flattens the lights |
-| `ShadowPass.renderMap` | `C3D_shadows.ts` | per frame, with a shadow light | Redraws the shadow map if it's out of date (§7) |
-| `Lighting.shadeFaces` | `C3D_lighting.ts` | per model | Level and shadow light's share, per face |
+| `ShadowPass.renderMaps` | `C3D_shadows.ts` | per frame, with a shadow light | Redraws each light's shadow map that's out of date (§7) |
+| `Lighting.shadeFaces` | `C3D_lighting.ts` | per model | Level and each shadow light's share, per face |
 | `GeometryStage` | `C3D_geometry.ts` | per model | Transform, clip, project, then cull and set up triangles |
-| `Rasterizer.draw` | `C3D_raster.ts` | per model | Writes depth, colour, level and share to the `GBuffer` |
+| `Rasterizer.draw` | `C3D_raster.ts` | per model | Writes depth, colour, level and shares to the `GBuffer` |
 | `ShadowPass.apply` | `C3D_shadows.ts` | per frame, with a shadow light | Lowers the level of shadowed pixels |
 | `Lighting.resolve` | `C3D_lighting.ts` | per frame | Level and colour to the final colour |
 
@@ -407,21 +407,25 @@ _triIntBuf: number[]   its source face, columns and corner offsets, apart from t
 // GBuffer, column-major (x * 120 + y)
 depth: number[]        float NDC depth; 2 means background
 color: Buffer          palette colour before shading
-level: Buffer          level U, fixed point (level × 16), 0..255. ShadowPass.apply lowers it
-contrib: Buffer        the shadow light's contribution C, same format. Several shadow lights will need
-                       one plane per slot (slot * 19200 + pixel)
+level: number[]        level U, fixed point (level × 16), whole numbers that can go past full
+                       brightness. ShadowPass.apply lowers it
+contrib: number[]      each shadow light's contribution C, same format, one plane per shadow slot
+                       (slot * 19200 + pixel). Grows to the most slots used so far
 
 // Rasterizer
 _matTextureBuffer: Buffer  the current model's texture, column-major (x * height + y)
 
 // Lighting
 _faceLevelBuf: number[]    U per source face of the current model (§7)
-_faceContribBuf: number[]  C per source face of the current model
-_lightBuf: number[]    strided x y z intensity per light, flattened once per frame (§7)
+_faceContribBuf: number[]  C per source face and slot of the current model
+                       (face * _contribStride + slot)
+_lightBuf: number[]    strided x y z intensity strength per light, flattened once per frame (§7)
+_lightSlotBuf: number[]  shadow slot per light, or -1
 _lightTransformedBuf: number[]  _lightBuf with the directions in the current model's space
 
 // ShadowPass
-_receiverBiasBuf: number[]  extra shadow bias for each contribution value, rebuilt every frame
+_receiverBiasBuf: number[]  extra shadow bias for each contribution value the light can give, rebuilt for
+                       every light
 _casters: Model[]      models that go in the shadow map, empty between frames
 
 // Renderer
@@ -452,7 +456,7 @@ class Renderer {
     collectStats: boolean = false
     readonly stats: RendererStats
     shadows: boolean = true           // master switch for every shadow-casting light (§7)
-    maxShadowLights: number = 4       // shadow slots in the G-buffer; changing it reallocates
+    maxShadowLights: number = 4       // how many lights can have shadows at once (§7)
     render(scene: Scene, camera: Camera): void
     drawShadowMap(light: Light, target: Image, x: number, y: number): void   // debug view of a map
 }
@@ -469,8 +473,8 @@ class Renderer {
   strength, so the picture matches one where no light has `castShadow` set.
 - **`drawShadowMap` draws a light's map as it was last drawn,** one pixel per texel, clipped to the
   image. Call it after `render`, which overwrites its own target. See §7.
-- **Not built yet:** `maxShadowLights` and `Scene.fog`.
-- **`stats.timeShadowMap` and `stats.timeResolve`** time the shadow map and the screen passes
+- **Not built yet:** `Scene.fog`.
+- **`stats.timeShadowMap` and `stats.timeResolve`** time the shadow maps and the screen passes
   (`ShadowPass.apply` and `Lighting.resolve`). `timeShadowMap` is 0 on frames without shadows,
   and only covers checking for changes on frames that keep the old map.
 - **`collectStats` is off by default.** While it's off, the renderer never reads the clock or writes
@@ -655,7 +659,7 @@ new Model(Mesh.box(), new TextureMaterial(crateImg))     // a texture
 ## 7. Lighting, shadows and fog (flat directional lighting and basic shadows done)
 
 Built so far: `ShadeTable`, `scene.ambient`, `DirectionalLight`, and the `Unlit` and `Flat` shading
-modes, plus hard shadows from one directional light. Spot and point lights, Gouraud, the rest of
+modes, plus hard shadows from directional lights. Spot and point lights, Gouraud, the rest of
 shadows and fog are still designs.
 
 Everything in this section computes one thing: a brightness **level** for each face, vertex or
@@ -700,9 +704,8 @@ class ShadeTable {
   entries has left black.
 - **The renderer reads `table` into a local once per frame**, so a shaded colour costs one buffer
   read.
-- **`levels` is at most 16.** Per-pixel levels are stored as fixed point level × 16 in a byte (see
-  Shadows), so 16 levels with 4 fractional bits fit. The default of 8 leaves 2× headroom for pixels
-  lit past full brightness by several lights.
+- **`levels` is at most 16.** The default ramps have at most 5 colours, so more levels than that
+  would only make the table bigger.
 
 Flat colours, textures, Gouraud, shadows and fog all use this one mechanism. It's a generalized
 version of U3D's `shadeLUT` (see the survey).
@@ -774,12 +777,13 @@ darkens to.
 How lighting runs:
 
 - **Flatten once per frame.** `Lighting.begin` copies the visible lights into one strided array,
-  `_lightBuf`, with `LIGHT_STRIDE` = 4 numbers per light: `x y z intensity`. `x y z` is the unit
+  `_lightBuf`, with `LIGHT_STRIDE` = 5 numbers per light: `x y z intensity strength`. `x y z` is the unit
   world-space direction *towards* the light (its local +Z axis), so a face's brightness is a plain dot
   product with its normal. One strided array matches `_vertexBuf` and costs hot functions one local
   instead of one per attribute. Loop up to `_lightCount`, because the array never shrinks.
 - **The stride grows with the other light types.** Spot and point lights add type, position, range
-  and the cone's outer and inner cosines, and shadows add the light's shadow slot, or −1. Per-face
+  and the cone's outer and inner cosines. The light's shadow slot, or −1, is in `_lightSlotBuf`
+  instead, because V8 stores whole numbers differently. Per-face
   code then switches on an integer, which is why `type` is a field and not an overridden method.
 - **Light in model space.** For each model, `shadeFaces` rotates each light direction into the
   model's local frame once. Lighting a face is then one dot product against the mesh's precomputed
@@ -807,13 +811,13 @@ field on `Scene`).
 
 ### Shadows
 
-**Built so far:** the shadow, main and resolve passes below, for the first visible `DirectionalLight`
-with `castShadow`. Its `shadow` has `mapSize`, `bias`, `slopeBias`, `strength`, `update`,
+**Built so far:** the shadow, main and resolve passes below, for up to `maxShadowLights` visible
+`DirectionalLight`s with `castShadow`. Each one's `shadow` has `mapSize`, `bias`, `slopeBias`, `strength`, `update`,
 `needsUpdate`, `camera`, `fit`, `distance` and `setBounds`, and models have `castShadow` and
 `receiveShadow`. The filter is always hard. Both `ShadowFit`s and all three `ShadowUpdate` modes work.
 `renderer.shadows` turns all of it off, and `renderer.drawShadowMap` shows a light's map.
 
-**Not yet:** several shadow lights, `PCF2x2`, and spot and point shadows.
+**Not yet:** `PCF2x2`, and spot and point shadows.
 
 #### Where the test runs
 
@@ -867,8 +871,10 @@ $$
 where $s_i \in [0, 1]$ is the pixel's visibility from light $i$ (0 or 1 for `Hard`, fractional for
 `PCF2x2`), already scaled by `shadow.strength`.
 
-- **$U$ is stored unclamped**, as fixed point level × 16 in a byte. A pixel saturated by two lights
-  still darkens correctly when one of them is blocked. Clamping happens once, in the resolve.
+- **$U$ and $C_i$ are stored unclamped**, as fixed point level × 16. A pixel saturated by several
+  lights still darkens correctly when one of them is blocked. Clamping happens once, in the resolve.
+  That's why both are `number[]`: in a `Buffer` they would stop at 255, a brightness of about 2.3 with 8
+  levels. Capping only $U$ makes shadows too dark, and capping only $C_i$ makes them too light.
 - **$C_i$ is zero for faces turned away from light $i$, and for pixels out of its range.** The resolve
   skips light $i$ wherever $C_i = 0$, which on typical scenes is about half the screen for a
   directional light and most of it for a local one.
@@ -1009,8 +1015,13 @@ ground.castShadow = false                     // a floor almost never shadows an
   frames. Use it to keep each frame's CPU under the 20 ms yield cliff
   (simulator-performance.md §3).
 - **Shadow slots.** Each shadow-casting light takes one plane of `contrib`. Past
-  `maxShadowLights`, the shadow lights farthest from the camera render unshadowed that frame.
-  Unshadowed lights have no cap.
+  `maxShadowLights`, shadow lights still shine but render unshadowed. Siblings added to the scene
+  earlier get slots first, since a directional light has no position to rank by. Spot and point lights
+  should rank by distance to the camera instead. Unshadowed lights have no cap.
+- **Every slot is written for every drawn pixel,** zeros included. Otherwise a pixel would keep the
+  share of a farther surface that was drawn there first.
+- **Several `View` fits all redraw when the camera moves.** Give secondary lights `Fixed` bounds, so
+  their maps only redraw when a caster or the light changes.
 - **Point and spot lights only resolve inside their screen rectangle.** The renderer projects the
   light's range sphere once per frame and loops the resolve over that rectangle only.
 - **`renderer.drawShadowMap`** draws a light's map into an image, from white for the nearest depth in
@@ -1027,11 +1038,16 @@ real numbers are lower.
 | Directional or spot map, re-rendered | About one depth-only view of the casters in range (128² ≈ the screen's 19 200 pixels) |
 | Point-light cube, all six faces | About one or two depth-only views, since each face culls to its sixth |
 | Resolve, per shadowed light | ≤ ~100 ns × the pixels it touches: ~2 ms full screen, much less after $C_i = 0$ skips and range rectangles |
-| Extra main-pass writes | ~0.8 ns per byte per drawn pixel: base colour, $U$, and one $C_i$ per slot |
+| Extra main-pass writes | ~0.8 ns per value per drawn pixel: base colour, $U$, and one $C_i$ per slot |
 
 The biggest lever is `OnChange` with a `Fixed` fit: with a static sun over static geometry, the map
 costs almost nothing most frames and only the resolve is paid. With 200 static cubes, `timeShadowMap`
 went from ~9–10 ms with `EveryFrame` to ~0.3 ms, which is the check for changes.
+
+Each extra shadow light costs about 2.5 ms where most of the screen is lit: ~2.2 ms in the shadow test
+and ~0.4 ms of `contrib` writes. The `main_*lights` benchmarks, with cached maps, take 5.2, 7.8, 10.3
+and 12.9 ms for one to four lights. Scenes with one shadow light or none didn't measurably change when
+slots were added.
 
 #### Later
 
@@ -1171,8 +1187,8 @@ labels. Design this layer before the core API settles.
    filter, `View` and `Fixed` fit, `ShadowUpdate`, `renderer.shadows` and `drawShadowMap`.
 5. **Done.** UVs in the vertex stride and the textured rasterizer path (§6).
 6. **Done.** `Mesh.plane`, `sphere`, `cylinder` and `cone`.
-7. Several shadow lights at once: one `contrib` plane and one map per light, and `maxShadowLights` (§7).
-   Tested with directional lights.
+7. **Done.** Several shadow lights at once: one `contrib` plane and one map per light, and
+   `maxShadowLights` (§7). Tested with directional lights.
 8. `SpotLight` and its shadow, which needs a single perspective map.
 9. `PointLight` and its cube-map shadow. Then decide on per-pixel falloff (§7, Open questions).
 10. `PCF2x2`, and the ordered dithering that smooths its edges.

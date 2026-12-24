@@ -20,8 +20,8 @@ namespace C3D {
     public timeElapsed = 0;
     public timeModelCollect = 0;
     // these two are 0 on frames without a shadow light
-    public timeShadowMap = 0; // drawing the scene's depth from the light
-    public timeResolve = 0; // testing every pixel against the shadow map
+    public timeShadowMap = 0; // drawing the scene's depth from each light
+    public timeResolve = 0; // testing every pixel against the shadow maps
     public timeModelSetupAndMats = 0;
     public timeModelMVPs = 0;
     public timeModelShadeFaces = 0;
@@ -99,7 +99,7 @@ namespace C3D {
   // Runs the stages in order. Each one lives in its own file and only passes its
   // results on through its buffers:
   //
-  //   per frame  Lighting.begin, ShadowPass.renderMap
+  //   per frame  Lighting.begin, ShadowPass.renderMaps
   //   per model  Lighting.shadeFaces, GeometryStage, Rasterizer -> GBuffer
   //   per frame  ShadowPass.apply, Lighting.resolve -> _frameBuf -> target
   export class Renderer {
@@ -122,6 +122,10 @@ namespace C3D {
     // nothing blocks them
     public shadows: boolean = true;
 
+    // how many lights can have shadows at once. lights added to the scene earlier
+    // go first, and any past the limit still shine, but nothing blocks them
+    public maxShadowLights: number = 4;
+
     // debug view: draws triangle edges instead of filling them. there is no depth
     // test, but face culling still applies. textured models are drawn in colour 1
     public wireframe: boolean = false;
@@ -142,7 +146,8 @@ namespace C3D {
 
     private _collect(scene: Scene) {
       // traverse the scene tree for models
-      // order doesn't matter because of z buffer
+      // order doesn't matter for models because of z buffer, but
+      // ShadowPass.pickLights depends on it for lights
       const stack = this._traverseStack;
       const models = this._models;
       const lights = this._lights;
@@ -194,7 +199,7 @@ namespace C3D {
       }
     }
 
-    // the current shadow light's map as a new image. kept for tools/snapshots,
+    // the first shadow light's map as a new image. kept for tools/snapshots,
     // which also has to build against versions without drawShadowMap
     public _drawShadowMap(): Image {
       return this._shadows.debugImage();
@@ -230,13 +235,18 @@ namespace C3D {
       this._collect(scene);
       const models = this._models;
       const lights = this._lights;
-      const shadowLight = shadows.pickLight(lights, this.shadows);
-      const shadowsOn = shadowLight != null && !wireframe;
-      lighting.begin(lights, shadowLight);
+      const shadowLights = shadows.pickLights(
+        lights,
+        this.shadows,
+        this.maxShadowLights,
+      );
+      const shadowsOn = shadowLights.length > 0 && !wireframe;
+      if (shadowsOn) this._gbuffer.reserveSlots(shadowLights.length);
+      lighting.begin(lights, shadowLights);
       if (timed) timer.lap(Lap.ModelCollect);
 
       if (shadowsOn) {
-        shadows.renderMap(models, geometry, camera);
+        shadows.renderMaps(models, geometry, camera);
         if (timed) timer.lap(Lap.ShadowMap);
       }
 

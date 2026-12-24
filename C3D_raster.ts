@@ -7,8 +7,11 @@ namespace C3D {
     public readonly height: number;
     public readonly depth: number[] = []; // NDC depth, 2 means background
     public readonly color: Buffer; // palette colour before shading
-    public readonly level: Buffer; // light level x 16
-    public readonly contrib: Buffer; // the shadow light's share of level, x 16
+    // light level x 16. not a Buffer, because bright lights add up to more than 255
+    public readonly level: number[] = [];
+    // each shadow light's share of level, x 16. one plane per shadow slot, so slot
+    // s of pixel j is at s * width * height + j. always at least one plane
+    public readonly contrib: number[] = [];
 
     public constructor(width: number, height: number) {
       this.width = width;
@@ -16,9 +19,17 @@ namespace C3D {
       const size = width * height;
       this.depth[size - 1] = 2;
       this.color = control.createBuffer(size);
-      this.level = control.createBuffer(size);
-      this.contrib = control.createBuffer(size);
+      // pushed one by one, so V8 keeps them as plain arrays of small integers
+      for (let i = 0; i < size; i++) this.level.push(0);
+      this.reserveSlots(1);
       this.clear();
+    }
+
+    // makes room for this many planes in contrib. never shrinks
+    public reserveSlots(slots: number) {
+      const size = this.width * this.height * slots;
+      const contrib = this.contrib;
+      while (contrib.length < size) contrib.push(0);
     }
 
     // the others are only read where depth says something was drawn
@@ -114,6 +125,8 @@ namespace C3D {
       const baseBuf = this._gbuffer.color;
       const levelBuf = this._gbuffer.level;
       const contribBuf = this._gbuffer.contrib;
+      const slots = lighting._contribStride;
+      const planeSize = this._gbuffer.width * height;
       for (let i = 0; i < triangleCount; i++) {
         const n = i * TRI_INT_STRIDE;
         const start = triIntBuf[n + 1];
@@ -142,7 +155,8 @@ namespace C3D {
           throw "Wrong rasterize call for material";
         }
         const level = faceLevelBuf[face];
-        const contrib = faceContribBuf[face];
+        const firstContrib = face * slots;
+        const contrib = faceContribBuf[firstContrib];
         for (let x = start; x < end; x++) {
           const longEdgeY = v0y + (x - v0x) * longEdgeDydx;
           if (x == middle) {
@@ -168,6 +182,14 @@ namespace C3D {
               baseBuf[j] = singleOrFaceColor;
               levelBuf[j] = level;
               contribBuf[j] = contrib;
+              if (slots > 1) {
+                // zeros too, or a hidden surface's share would stay behind
+                let p = j;
+                for (let s = 1; s < slots; s++) {
+                  p += planeSize;
+                  contribBuf[p] = faceContribBuf[firstContrib + s];
+                }
+              }
               pixelsWritten++;
             }
             j++;
@@ -199,6 +221,8 @@ namespace C3D {
       const baseBuf = this._gbuffer.color;
       const levelBuf = this._gbuffer.level;
       const contribBuf = this._gbuffer.contrib;
+      const slots = lighting._contribStride;
+      const planeSize = this._gbuffer.width * height;
       for (let i = 0; i < triangleCount; i++) {
         const n = i * TRI_INT_STRIDE;
         const start = triIntBuf[n + 1];
@@ -273,7 +297,8 @@ namespace C3D {
 
         const face = triIntBuf[n];
         const level = faceLevelBuf[face];
-        const contrib = faceContribBuf[face];
+        const firstContrib = face * slots;
+        const contrib = faceContribBuf[firstContrib];
 
         for (let x = start; x < end; x++) {
           const longEdgeY = v0y + (x - v0x) * longEdgeDydx;
@@ -310,6 +335,14 @@ namespace C3D {
                 baseBuf[j] = c;
                 levelBuf[j] = level;
                 contribBuf[j] = contrib;
+                if (slots > 1) {
+                  // zeros too, or a hidden surface's share would stay behind
+                  let p = j;
+                  for (let s = 1; s < slots; s++) {
+                    p += planeSize;
+                    contribBuf[p] = faceContribBuf[firstContrib + s];
+                  }
+                }
                 pixelsWritten++;
               }
             }

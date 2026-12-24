@@ -93,6 +93,38 @@ namespace Snapshots {
     return sun;
   }
 
+  // up to 5 lights from different sides that add up to about full brightness, the
+  // first `casting` of them with shadows. versions with a single shadow light only
+  // use the last one
+  export function addLights(w: C3D.Scene, count: number, casting: number) {
+    const from = [-6, 9, -4, 6, 9, -3, 1, 9, 6, -7, 6, 5, 7, 5, 6];
+    for (let i = 0; i < count; i++) {
+      const light = makeSun(i < casting);
+      light.position.set(from[i * 3], from[i * 3 + 1], from[i * 3 + 2]);
+      light.lookAt(new C3D.Vec3(0, 0, 0));
+      light.intensity = 1.2 / count;
+      w.addChild(light);
+    }
+  }
+
+  // two lights, either of which can cast
+  export function pairScene(
+    w: C3D.Scene,
+    first: boolean,
+    second: boolean,
+  ): C3D.Scene {
+    const a = makeSun(first);
+    a.intensity = 0.6;
+    w.addChild(a);
+    const b = makeSun(second);
+    b.position.set(6, 9, -3);
+    b.lookAt(new C3D.Vec3(0, 0, 0));
+    b.intensity = 0.4;
+    b.shadow.mapSize = 96; // not the same as the first one's
+    w.addChild(b);
+    return w;
+  }
+
   // the scene from main.ts, frozen
   export function mainScene(sun: C3D.DirectionalLight): C3D.Scene {
     const w = new C3D.Scene();
@@ -276,6 +308,41 @@ namespace Snapshots {
     renderer.wireframe = true;
     shoot("wire_shadow", mainScene(makeSun(true)), high);
     renderer.wireframe = false;
+    // several shadow lights. in each set, "both" has to match "none" wherever
+    // neither light is blocked, and "a" or "b" where only that one is. colours with
+    // short ramps can hide a single shadow, so there "both" can be darker than all
+    shoot("pair_none", pairScene(mainScene(null), false, false), high);
+    shoot("pair_a", pairScene(mainScene(null), true, false), high);
+    shoot("pair_b", pairScene(mainScene(null), false, true), high);
+    shoot("pair_both", pairScene(mainScene(null), true, true), high);
+    shoot("pair_odd_none", pairScene(oddScene(null), false, false), high);
+    shoot("pair_odd_a", pairScene(oddScene(null), true, false), high);
+    shoot("pair_odd_b", pairScene(oddScene(null), false, true), high);
+    shoot("pair_odd_both", pairScene(oddScene(null), true, true), high);
+    // one more than the default maxShadowLights, so these two have to match
+    const four = mainScene(null);
+    addLights(four, 5, 4);
+    shoot("five_lights_4", four, high);
+    const five = mainScene(null);
+    addLights(five, 5, 5);
+    shoot("five_lights_5", five, high);
+
+    // far past full brightness. full shadows still have to go down to ambient, so
+    // on the floor every "shadow" pixel matches either "ambient" or "lit"
+    shoot("bright_ambient", mainScene(null), high);
+    const strong = makeSun(false);
+    strong.intensity = 3;
+    shoot("bright_lit", mainScene(strong), high);
+    strong.castShadow = true;
+    shoot("bright_shadow", mainScene(strong), high);
+    // together too bright, but not on their own
+    const pair = mainScene(null);
+    addLights(pair, 2, 2);
+    for (const child of pair.children) {
+      if (child instanceof C3D.Light) (child as C3D.Light).intensity = 2;
+    }
+    shoot("bright_pair_shadow", pair, high);
+
     // back to unshadowed after shadowed and wireframe frames
     shoot("after_all", mainScene(makeSun(false)), front);
 

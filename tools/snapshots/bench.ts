@@ -72,6 +72,19 @@ control.runInParallel(() => {
       Snapshots.cubes(200, 9, Snapshots.makeSun(true)),
       Snapshots.cam(0, 0, 9, 0, 0, 0),
     );
+    // the same total brightness from more and more shadow lights
+    for (let lights = 1; lights <= 4; lights++) {
+      const w = Snapshots.mainScene(null);
+      Snapshots.addLights(w, lights, lights);
+      Bench.run(
+        "main_" + lights + "lights",
+        w,
+        Snapshots.cam(4, 5, 6, 0, -1, 0),
+      );
+    }
+    const many = Snapshots.cubes(200, 9, null);
+    Snapshots.addLights(many, 4, 4);
+    Bench.run("cubes200_4lights", many, Snapshots.cam(0, 0, 9, 0, 0, 0));
   }
   console.log("ALLDONE");
 });

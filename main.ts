@@ -150,7 +150,8 @@ const floor = new C3D.Model(
     [0, 1, 2, 0, 2, 3],
     [0, 10, 10, 10, 10, 0, 0, 0],
   ),
-  new C3D.TextureMaterial(checkerTexture),
+  // new C3D.TextureMaterial(checkerTexture),
+  new C3D.SingleColorMaterial(7),
 );
 world.addChild(floor);
 
@@ -191,13 +192,44 @@ const camera = new C3D.PerspectiveCamera(70, 0.1, 100);
 camera.position.set(0, 0, 5);
 world.addChild(camera);
 
+const sunModel = new C3D.Model(
+  C3D.Mesh.sphere(1, 12, 8),
+  new C3D.SingleColorMaterial(5),
+);
+sunModel.position.set(-6, 9, -4);
+sunModel.castShadow = false;
+sunModel.material.shading = C3D.ShadingMode.Unlit;
+world.addChild(sunModel);
 const sun = new C3D.DirectionalLight();
 sun.position.set(-6, 9, -4);
 sun.lookAt(new C3D.Vec3(0, 0, 0));
 sun.castShadow = true;
 // sun.shadow.setBounds(new C3D.Vec3(0, -1, 0), 10);
 sun.shadow.fit = C3D.ShadowFit.View;
+sun.shadow.mapSize = 256;
+// with ambient, both suns together are about full brightness. any brighter and the
+// floor stays at the top level in one sun's shadow, which hides it
+sun.intensity = 0.6;
 world.addChild(sun);
+
+// a dimmer sun from the other side, so the shadows cross
+const sun2Model = new C3D.Model(
+  C3D.Mesh.sphere(1, 12, 8),
+  new C3D.SingleColorMaterial(4),
+);
+sun2Model.position.set(6, 9, -4);
+sun2Model.castShadow = false;
+sun2Model.material.shading = C3D.ShadingMode.Unlit;
+world.addChild(sun2Model);
+const sun2 = new C3D.DirectionalLight();
+sun2.position.set(6, 9, -4);
+sun2.lookAt(new C3D.Vec3(0, 0, 0));
+sun2.intensity = 0.4;
+sun2.castShadow = true;
+// sun2.shadow.setBounds(new C3D.Vec3(0, -1, 0), 10);
+sun2.shadow.fit = C3D.ShadowFit.View;
+sun2.shadow.mapSize = 256;
+world.addChild(sun2);
 
 const renderer = new C3D.Renderer(picture);
 renderer.collectStats = true;

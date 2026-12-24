@@ -1,35 +1,48 @@
 namespace C3D {
-  const LIGHT_STRIDE = 4; // x, y, z, i(ntensity)
+  const LIGHT_STRIDE = 5; // x, y, z, i(ntensity), shadow strength
 
   // Works out how bright each face is, and turns brightness into colour at the end
   // of the frame. In between, anything that changes a pixel's brightness only has
   // to change the G-buffer's level.
   export class Lighting {
     private _lightCount: number = 0;
-    private _lightBuf: number[] = []; // x, y, z, i(ntensity)
+    private _lightBuf: number[] = []; // LIGHT_STRIDE numbers per light
     private _lightTransformedBuf: number[] = []; // same as above but per model rotated into
     private _normalMat: Mat3;
 
-    // the light whose share is stored on its own, so shadows can take it away again
-    private _shadowLightIndex: number = -1;
-    private _shadowStrength: number = 1;
+    // shadow slot per light, or -1. a light with a slot also gets its share of the
+    // level stored on its own, so shadows can take it away again
+    private _lightSlotBuf: number[] = [];
+    private _slotCount: number = 0;
 
     // results of shadeFaces, per original face
     public _faceLevelBuf: number[] = []; // level x 16
-    public _faceContribBuf: number[] = []; // the shadow light's share of it, x 16
+    // each shadow light's share of it, x 16. slot s of face i is at
+    // i * _contribStride + s
+    public _faceContribBuf: number[] = [];
+    // the number of slots, but at least 1 because the rasterizer always writes one
+    public _contribStride: number = 1;
 
     public constructor() {
       this._normalMat = new Mat3();
     }
 
-    // once per frame. shadowLight is null if there isn't one
-    public begin(lights: Light[], shadowLight: DirectionalLight) {
+    // once per frame. a light's place in shadowLights is its slot
+    public begin(lights: Light[], shadowLights: DirectionalLight[]) {
       const lightBuf = this._lightBuf;
       this._lightCount = lights.length;
-      this._shadowLightIndex = -1;
-      this._shadowStrength = shadowLight ? shadowLight.shadow.strength : 1;
+      this._slotCount = shadowLights.length;
+      this._contribStride = shadowLights.length > 1 ? shadowLights.length : 1;
       for (let i = 0; i < lights.length; i++) {
-        if (lights[i] == shadowLight) this._shadowLightIndex = i;
+        let slot = -1;
+        let strength = 0;
+        for (let s = 0; s < shadowLights.length; s++) {
+          if (lights[i] == shadowLights[s]) {
+            slot = s;
+            strength = shadowLights[s].shadow.strength;
+          }
+        }
+        this._lightSlotBuf[i] = slot;
         const e = lights[i].worldMatrix.e;
         const x = e[8];
         const y = e[9];
@@ -41,6 +54,7 @@ namespace C3D {
         lightBuf[o + 1] = y * inv;
         lightBuf[o + 2] = z * inv;
         lightBuf[o + 3] = lights[i].intensity;
+        lightBuf[o + 4] = strength;
       }
     }
 
@@ -54,15 +68,21 @@ namespace C3D {
       const faceLevelBuf = this._faceLevelBuf;
       const faceContribBuf = this._faceContribBuf;
       const toFixed = (levels - 1) * 16; // brightness 1.0 becomes this (112 for 8 levels)
-      const shadowIndex = model.receiveShadow ? this._shadowLightIndex : -1;
-      const shadowStrength = this._shadowStrength;
+      const lightSlotBuf = this._lightSlotBuf;
+      const stride = this._contribStride;
+      const receives = model.receiveShadow;
 
       if (model.material.shading == ShadingMode.Unlit) {
         for (let i = 0; i < faceCount; i++) {
           faceLevelBuf[i] = toFixed; // full brightness
-          faceContribBuf[i] = 0; // the sun adds nothing, so there's nothing to remove
         }
+        // the lights add nothing, so there's nothing to remove
+        for (let i = 0; i < faceCount * stride; i++) faceContribBuf[i] = 0;
         return;
+      }
+      if (this._slotCount == 0) {
+        // the loops below only write slots that have a light
+        for (let i = 0; i < faceCount; i++) faceContribBuf[i] = 0;
       }
 
       const m = model.worldMatrix.e;
@@ -85,6 +105,7 @@ namespace C3D {
           lightTransformedBuf[o + 2] =
             (m[8] * Lx + m[9] * Ly + m[10] * Lz) / scale;
           lightTransformedBuf[o + 3] = lightBuf[o + 3];
+          lightTransformedBuf[o + 4] = receives ? lightBuf[o + 4] : 0;
         }
       } else {
         // extractNormalMat writes nothing if a scale axis is 0, so don't leave the
@@ -102,6 +123,7 @@ namespace C3D {
           lightTransformedBuf[o + 1] = n[3] * Lx + n[4] * Ly + n[5] * Lz;
           lightTransformedBuf[o + 2] = n[6] * Lx + n[7] * Ly + n[8] * Lz;
           lightTransformedBuf[o + 3] = lightBuf[o + 3];
+          lightTransformedBuf[o + 4] = receives ? lightBuf[o + 4] : 0;
         }
       }
 
@@ -114,7 +136,6 @@ namespace C3D {
           const ny = normals[i * 3 + 1];
           const nz = normals[i * 3 + 2];
           let b = ambient;
-          let c = 0;
           for (let j = 0; j < lightCount; j++) {
             // faceNormal dotted with the light > 0, then add intensity
             const o = j * LIGHT_STRIDE;
@@ -123,21 +144,24 @@ namespace C3D {
               ny * lightTransformedBuf[o + 1] +
               nz * lightTransformedBuf[o + 2];
 
+            let c = 0;
             if (dot > 0) {
               const add = dot * lightTransformedBuf[o + 3];
               b += add;
-              if (j == shadowIndex) {
-                c = add * shadowStrength;
-              }
+              c = add * lightTransformedBuf[o + 4];
+            }
+            const slot = lightSlotBuf[j];
+            if (slot >= 0) {
+              const cc = (c * toFixed + 0.5) | 0;
+              faceContribBuf[i * stride + slot] = cc < 0 ? 0 : cc;
             }
           }
-          // to fixed point and clamp
+          // to fixed point. can be past full brightness, the resolve clamps that once
+          // shadows have taken their share
           // not rounded here: the resolve rounds, and doing it twice shifts some
           // faces up a level
           const u = (b * toFixed) | 0;
-          faceLevelBuf[i] = u < 0 ? 0 : u > 255 ? 255 : u;
-          const cc = (c * toFixed + 0.5) | 0;
-          faceContribBuf[i] = cc < 0 ? 0 : cc > 255 ? 255 : cc;
+          faceLevelBuf[i] = u < 0 ? 0 : u;
         }
       } else {
         const n = this._normalMat.e;
@@ -152,7 +176,6 @@ namespace C3D {
           const len = Math.sqrt(tx * tx + ty * ty + tz * tz);
           const invLen = len > 0 ? 1 / len : 0;
           let b = ambient;
-          let c = 0;
           for (let j = 0; j < lightCount; j++) {
             // faceNormal dotted with the light > 0, then add intensity
             const o = j * LIGHT_STRIDE;
@@ -161,21 +184,24 @@ namespace C3D {
               ny * lightTransformedBuf[o + 1] +
               nz * lightTransformedBuf[o + 2];
 
+            let c = 0;
             if (dot > 0) {
               const add = dot * invLen * lightTransformedBuf[o + 3];
               b += add;
-              if (j == shadowIndex) {
-                c = add * shadowStrength;
-              }
+              c = add * lightTransformedBuf[o + 4];
+            }
+            const slot = lightSlotBuf[j];
+            if (slot >= 0) {
+              const cc = (c * toFixed + 0.5) | 0;
+              faceContribBuf[i * stride + slot] = cc < 0 ? 0 : cc;
             }
           }
-          // to fixed point and clamp
+          // to fixed point. can be past full brightness, the resolve clamps that once
+          // shadows have taken their share
           // not rounded here: the resolve rounds, and doing it twice shifts some
           // faces up a level
           const u = (b * toFixed) | 0;
-          faceLevelBuf[i] = u < 0 ? 0 : u > 255 ? 255 : u;
-          const cc = (c * toFixed + 0.5) | 0;
-          faceContribBuf[i] = cc < 0 ? 0 : cc > 255 ? 255 : cc;
+          faceLevelBuf[i] = u < 0 ? 0 : u;
         }
       }
     }
