@@ -76,10 +76,14 @@ order for everything not yet written. The two companion docs it references:
    and `TextureMaterial`, `CullMode`, and `Model` in `C3D_model.ts`. `Mesh.box` is
    written; the other mesh builders and `Model.fromOBJ` aren't yet; see api-design.md §6.
 5. **Scene and renderer (core shipped)** — `Scene`, `Renderer` and `RendererStats` in
-   `C3D_renderer.ts`: transform, clipping, frustum and face culling, float z-buffer, single and
-   per-face colour, perspective-correct textures, per-face lighting, shadow map and resolve passes. What's left is in api-design.md's status table and §5. The
-   pipeline is split into one function per stage on purpose: a single function with ~128+ locals
-   gets a dictionary-mode frame and runs ~20x slower (simulator-performance.md §1).
+   `C3D_renderer.ts`, which runs one class per stage: `GeometryStage` (`C3D_geometry.ts`), `Rasterizer`
+   and `GBuffer` (`C3D_raster.ts`), `Lighting` (`C3D_lighting.ts`) and `ShadowPass`
+   (`C3D_shadows.ts`). Together they do transform, clipping, frustum and face culling, float z-buffer,
+   single and per-face colour, perspective-correct textures, per-face lighting, shadow map and resolve
+   passes. What's left is in api-design.md's status table and §5. The pipeline is split into one
+   function per stage on purpose: a single function with ~128+ locals gets a dictionary-mode frame and
+   runs ~20x slower (simulator-performance.md §1). Every frame goes through the G-buffer, so brightness
+   effects are passes between rasterizing and `Lighting.resolve`.
 6. **Lighting (partly shipped)** — `ShadeTable`, `ShadingMode`, `Light` and `DirectionalLight` in
    `C3D_lights.ts`, with `scene.ambient` and flat shading. Hard shadows from one
    `DirectionalLight` work too (`DirectionalLightShadow`, fixed bounds, resolved in screen space by the

@@ -126,8 +126,8 @@ r0 = s.retval;
      value (u and v are always 0 on untextured models). Fix: `a == b ? a : a + t * (b - a)`.
    - Differences between two vertices in the rasterizers, such as `v1x - v0x`, which are exactly 0
      when both have the same coordinate. That's common after clipping, which puts corners on the
-     same screen edge. Fix: `_projection` adds a tiny offset that depends on the vertex index
-     (`NUDGE_*_STEP` in `C3D_renderer.ts`). The same offset for every vertex isn't enough, because
+     same screen edge. Fix: `GeometryStage.project` adds a tiny offset that depends on the vertex index
+     (`NUDGE_*_STEP` in `C3D_geometry.ts`). The same offset for every vertex isn't enough, because
      it cancels out in the subtraction.
    - Projected values that are exactly whole, such as `u/w = 0`. Fix: a constant offset (`NUDGE_*`).
 
@@ -148,6 +148,13 @@ r0 = s.retval;
    on your own local page. The `code-deopt` lines give a reason (`Smi` for this one) and a line
    number in `built/binary.js`. Major GC still runs between frames about every 2 s, usually for
    4–14 ms, so an occasional single hitch can really be GC.
+
+6. **A call inside a hot loop costs far more than the call.** Moving C3D's triangle setup into a
+   function that each rasterizer called once per triangle took rasterizing 200 cubes (~900 triangles
+   drawn) from 5 to 20 ms, over 100x what ~45 ns per call predicts. Doing the same work in a pass of its
+   own, which writes one flat array per model that the rasterizers read back, took 5.5 ms. The likely
+   reason is that every call returns out of the calling function to the driver loop, so V8 keeps losing
+   the optimized version of the pixel loop, but that wasn't confirmed with a deopt log.
 
 ---
 
