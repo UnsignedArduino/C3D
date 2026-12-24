@@ -21,7 +21,7 @@ up:
 | Cameras: `Camera`, `PerspectiveCamera`, `OrthographicCamera`, `Frustum` | `C3D_camera.ts` | Done |
 | Geometry and materials: `Mesh`, `Material`, `CullMode`, `SingleColorMaterial`, `FaceColorMaterial`, `TextureMaterial`, `Model` | `C3D_model.ts` | Core done, including `Mesh.box`, `plane`, `sphere`, `cylinder` and `cone`. `fromHeightmap` and `fromOBJ` not yet |
 | Scene, renderer: `Scene`, `Renderer`, `RendererStats` | `C3D_renderer.ts`, with stages in `C3D_geometry.ts`, `C3D_raster.ts` and `C3D_lighting.ts` (§5) | Core done: transform, near/far/side clipping, per-model frustum culling, back/front-face culling, float z-buffer, single and per-face colour, perspective-correct textures, flat shading, shadow map and resolve passes, background image, wireframe, opt-in stats. Scene traversal and the clipper reuse their scratch arrays |
-| Lighting: `ShadeTable`, `ShadingMode`, `Light`, `DirectionalLight`, `LightShadow`, `DirectionalLightShadow`, `ShadowUpdate`, `ShadowFit` | `C3D_lights.ts` | Ambient, directional lights and `Flat` shading done. `SpotLight`, `PointLight` and Gouraud not yet |
+| Lighting: `ShadeTable`, `ShadingMode`, `Light`, `DirectionalLight`, `SpotLight`, `LightShadow`, `DirectionalLightShadow`, `ShadowUpdate`, `ShadowFit` | `C3D_lights.ts` | Ambient, directional and spot lights and `Flat` shading done. `PointLight` and Gouraud not yet |
 | Shadows | `C3D_lights.ts`, `C3D_shadows.ts` | Hard shadows from several directional lights at once (`maxShadowLights`), following the view camera or fixed in place (`ShadowFit`), redrawn only when something changed (`ShadowUpdate`). Spot and point shadows and `PCF2x2` not yet |
 | Fog | — | Designed (§7), not started |
 | Raycasting | — | Not started |
@@ -659,7 +659,7 @@ new Model(Mesh.box(), new TextureMaterial(crateImg))     // a texture
 ## 7. Lighting, shadows and fog (flat directional lighting and basic shadows done)
 
 Built so far: `ShadeTable`, `scene.ambient`, `DirectionalLight`, and the `Unlit` and `Flat` shading
-modes, plus hard shadows from directional lights. Spot and point lights, Gouraud, the rest of
+modes, spot lights, plus hard shadows from directional lights. Point lights, Gouraud, the rest of
 shadows and fog are still designs.
 
 Everything in this section computes one thing: a brightness **level** for each face, vertex or
@@ -762,7 +762,7 @@ class SpotLight extends Light {           // shines along its local -Z
     range: number = 10        // linear falloff to zero at range
     angle: number = 0.6       // cone half-angle, radians
     penumbra: number = 0.2    // fraction of the cone, at its edge, that fades to zero
-    readonly shadow: SpotLightShadow
+    readonly shadow: SpotLightShadow   // not yet, so castShadow does nothing on a spot light
 }
 class PointLight extends Light {
     range: number = 10        // linear falloff to zero at range
@@ -776,15 +776,18 @@ darkens to.
 
 How lighting runs:
 
-- **Flatten once per frame.** `Lighting.begin` copies the visible lights into one strided array,
-  `_lightBuf`, with `LIGHT_STRIDE` = 5 numbers per light: `x y z intensity strength`. `x y z` is the unit
-  world-space direction *towards* the light (its local +Z axis), so a face's brightness is a plain dot
-  product with its normal. One strided array matches `_vertexBuf` and costs hot functions one local
-  instead of one per attribute. Loop up to `_lightCount`, because the array never shrinks.
-- **The stride grows with the other light types.** Spot and point lights add type, position, range
-  and the cone's outer and inner cosines. The light's shadow slot, or −1, is in `_lightSlotBuf`
-  instead, because V8 stores whole numbers differently. Per-face
-  code then switches on an integer, which is why `type` is a field and not an overridden method.
+- **Flatten once per frame.** `Lighting.begin` copies the visible lights into two strided arrays.
+  Directional lights go into `_lightBuf`, with `LIGHT_STRIDE` = 5 numbers per light:
+  `x y z intensity strength`. `x y z` is the unit world-space direction *towards* the light (its local
+  +Z axis), so a face's brightness is a plain dot product with its normal. One strided array matches
+  `_vertexBuf` and costs hot functions one local instead of one per attribute. Loop up to `_lightCount`,
+  because the array never shrinks. The light's shadow slot, or −1, is in `_lightSlotBuf` instead,
+  because V8 stores whole numbers differently.
+- **Lights with a position have their own array and pass.** `_localLightBuf` has `LOCAL_LIGHT_STRIDE` =
+  10 numbers per light: position, direction, intensity, range, the cone's outer cosine and the inverse
+  width of its penumbra. `_shadeLocal` adds them up per face before the directional loop, which starts
+  from that sum, so scenes without such lights pay nothing. Point lights can use the same pass with a
+  cone that covers everything.
 - **Light in model space.** For each model, `shadeFaces` rotates each light direction into the
   model's local frame once. Lighting a face is then one dot product against the mesh's precomputed
   face normal. No matrix inverse is needed:
@@ -793,11 +796,15 @@ How lighting runs:
   - **Non-uniform scale:** use the columns of the normal matrix from `extractNormalMat` instead, and
     divide each face's result by the length of its transformed normal. That adds one normal transform
     and one square root per face.
-  - **Spot and point lights** will also need their position in model space, which does take the
-    inverse world matrix, and their range divided by the scale.
+  - **Spot and point lights** also need their position in model space. The inverse of the world matrix
+    is the normal matrix transposed, so that needs no separate inverse. Distances have to be world
+    distances, and dividing the range by the scale only works for uniform scale. Instead, the world
+    length of a model-space vector $\mathbf{v}$ is $\sqrt{\mathbf{v}^T G\,\mathbf{v}}$ with
+    $G = M^T M$, worked out once per model. That is exact for any scale, mirroring and shear included.
 - **One level per source face.** `shadeFaces` runs before clipping and stores the level × 16 in
   `_faceLevelBuf`. The rasterizers look it up by source face, so every piece of a clipped triangle
-  gets the same shade. Wireframe skips this stage.
+  gets the same shade. Wireframe skips this stage. Spot lights are measured at the middle of the face,
+  so a floor under one needs to be split up (`Mesh.plane`'s `segsX` and `segsZ`) for the cone to show.
 - **Cost.** Ambient is free. A directional light is one dot product per face (Flat) or per vertex
   (Gouraud). A point light costs about 4–5× a directional one (subtract, length, divide). A spot
   light is a point light plus one more dot product for the cone, with a linear fade between
@@ -818,6 +825,14 @@ field on `Scene`).
 `renderer.shadows` turns all of it off, and `renderer.drawShadowMap` shows a light's map.
 
 **Not yet:** `PCF2x2`, and spot and point shadows.
+
+**Before spot shadows work,** two things in `ShadowPass._applyLight` that rely on the map being
+orthographic have to change:
+
+- `_receiverBiasBuf` gets the angle to the light from $C_i$, assuming it is $\cos\theta$ times a
+  constant. For a spot light it also has falloff and the cone in it, so a dim face would look edge-on. The
+  size of a texel and the depth it covers aren't constant in a perspective map either.
+- Pixels behind the light have $w \le 0$ and can land on a valid texel. They need rejecting.
 
 #### Where the test runs
 
@@ -1189,7 +1204,8 @@ labels. Design this layer before the core API settles.
 6. **Done.** `Mesh.plane`, `sphere`, `cylinder` and `cone`.
 7. **Done.** Several shadow lights at once: one `contrib` plane and one map per light, and
    `maxShadowLights` (§7). Tested with directional lights.
-8. `SpotLight` and its shadow, which needs a single perspective map.
+8. `SpotLight` and its shadow, which needs a single perspective map. **The light is done,** the shadow
+   isn't (§7, Shadows).
 9. `PointLight` and its cube-map shadow. Then decide on per-pixel falloff (§7, Open questions).
 10. `PCF2x2`, and the ordered dithering that smooths its edges.
 11. Gouraud shading, with its per-slot $C_i$ interpolants and the dithering from step 10.
@@ -1213,7 +1229,8 @@ rest is flexible: fog doesn't depend on the other steps.
 
 - **`tools/snapshots/snapshots.js` compares two versions of the engine**, pixel by pixel over fixed
   scenes (`capture`, `diff`) and by frame time (`bench`, `times`). It can build any commit, so there are
-  no stored baselines. Add a scene to `scenes.ts` for anything new that draws. A pure refactor or a
+  no stored baselines. Add a scene to `scenes.ts` for anything new that draws, between `// #if ClassName`
+  and `// #endif` if it needs a class that older commits don't have. A pure refactor or a
   caching change should differ by 0 pixels.
 - **The old benchmark scene is a worst case.** It has 1000 unit cubes in a ±5 box with the camera at
   z = 10, which gives ~112 covered pixels per triangle with ~93% of them z-rejected. It measures

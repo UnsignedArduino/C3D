@@ -12,6 +12,10 @@
 // capture and bench build the working tree, or the commit given with --ref, then
 // print a URL to open and exit once the page is done. Everything is written to
 // built/snapshots, which git ignores.
+//
+// Lines in scenes.ts and the mains between "// #if Name" and "// #endif" are left out
+// for versions of the engine without a class of that name. diff lists their images as
+// missing.
 const { execFileSync, execSync } = require("child_process");
 const fs = require("fs");
 const http = require("http");
@@ -42,13 +46,23 @@ function build(name, mainFile, ref) {
   fs.mkdirSync(dir, { recursive: true });
   const config = JSON.parse(read("pxt.json").toString());
   const engine = config.files.filter((f) => /^C3D_\w+\.ts$/.test(f));
-  for (const f of engine) fs.writeFileSync(path.join(dir, f), read(f));
+  let source = "";
+  for (const f of engine) {
+    const text = read(f).toString();
+    source += text;
+    fs.writeFileSync(path.join(dir, f), text);
+  }
   // always today's scenes, or there would be nothing to compare
-  fs.copyFileSync(
-    path.join(__dirname, "scenes.ts"),
-    path.join(dir, "scenes.ts"),
-  );
-  fs.copyFileSync(path.join(__dirname, mainFile), path.join(dir, "main.ts"));
+  const copy = (from, to) => {
+    const text = fs
+      .readFileSync(path.join(__dirname, from), "utf8")
+      .replace(/\/\/ #if (\w+)[^]*?\/\/ #endif/g, (block, needed) =>
+        new RegExp(`class ${needed}\\b`).test(source) ? block : "",
+      );
+    fs.writeFileSync(path.join(dir, to), text);
+  };
+  copy("scenes.ts", "scenes.ts");
+  copy(mainFile, "main.ts");
   config.files = [...engine, "scenes.ts", "main.ts"];
   config.testFiles = [];
   fs.writeFileSync(path.join(dir, "pxt.json"), JSON.stringify(config, null, 4));

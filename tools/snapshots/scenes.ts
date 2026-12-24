@@ -1,5 +1,6 @@
 // Fixed scenes for comparing two versions of the engine, see snapshots.js. They only
 // use the public API plus _drawShadowMap, so they build against older versions too.
+// Anything newer goes between #if and #endif, see snapshots.js.
 namespace Snapshots {
   const HEX = "0123456789abcdef";
   export const picture = image.create(160, 120);
@@ -256,6 +257,85 @@ namespace Snapshots {
     return w;
   }
 
+  // #if SpotLight
+  export function makeSpot(
+    x: number,
+    y: number,
+    z: number,
+    tx: number,
+    ty: number,
+    tz: number,
+  ): C3D.SpotLight {
+    const spot = new C3D.SpotLight();
+    spot.position.set(x, y, z);
+    spot.lookAt(new C3D.Vec3(tx, ty, tz));
+    return spot;
+  }
+
+  // a floor in small enough pieces to show the shape of a cone, with a few things
+  // standing on it
+  export function spotScene(): C3D.Scene {
+    const w = new C3D.Scene();
+    w.background = 15;
+    w.ambient = 0.1;
+    const floor = new C3D.Model(
+      C3D.Mesh.plane(12, 12, 24, 24),
+      new C3D.SingleColorMaterial(1),
+    );
+    floor.position.set(0, -1, 0);
+    w.addChild(floor);
+    const box = new C3D.Model(
+      C3D.Mesh.box(1, 1, 1),
+      new C3D.FaceColorMaterial(COLORS),
+    );
+    box.position.set(-1.5, -0.5, 0);
+    w.addChild(box);
+    const ball = new C3D.Model(
+      C3D.Mesh.sphere(0.8, 12, 8),
+      new C3D.SingleColorMaterial(5),
+    );
+    ball.position.set(1.2, -0.2, 0.5);
+    w.addChild(ball);
+    return w;
+  }
+
+  export function runSpots(view: C3D.Camera) {
+    const soft = spotScene();
+    soft.addChild(makeSpot(0, 4, 2, 0, -1, 0));
+    shoot("spot_floor", soft, view);
+
+    const hard = spotScene();
+    const edge = makeSpot(0, 4, 2, 0, -1, 0);
+    edge.penumbra = 0;
+    edge.range = 100;
+    hard.addChild(edge);
+    shoot("spot_hard_edge", hard, view);
+
+    // two overlapping spots and a dim sun with shadows, which only take away the
+    // sun's share
+    const mixed = spotScene();
+    const sun = makeSun(true);
+    sun.intensity = 0.4;
+    mixed.addChild(sun);
+    mixed.addChild(makeSpot(-3, 3, 2, -1, -1, 0));
+    mixed.addChild(makeSpot(3, 3, 2, 1, -1, 0));
+    shoot("spot_mixed", mixed, view);
+
+    // mirrored, unevenly scaled and unlit models
+    const odd = oddScene(null);
+    const wide = makeSpot(3, 4, 4, 0, 0, 0);
+    wide.angle = 1;
+    wide.range = 15;
+    odd.addChild(wide);
+    shoot("spot_odd", odd, view);
+
+    // out of reach, so this has to match main_high_sun
+    const far = mainScene(makeSun(false));
+    far.addChild(makeSpot(0, 60, 0, 0, 0, 0));
+    shoot("spot_out_of_range", far, view);
+  }
+  // #endif
+
   export function runAll() {
     const front = cam(0, 0, 5, 0, 0, 0);
     const high = cam(4, 5, 6, 0, -1, 0);
@@ -342,6 +422,10 @@ namespace Snapshots {
       if (child instanceof C3D.Light) (child as C3D.Light).intensity = 2;
     }
     shoot("bright_pair_shadow", pair, high);
+
+    // #if SpotLight
+    runSpots(high);
+    // #endif
 
     // back to unshadowed after shadowed and wireframe frames
     shoot("after_all", mainScene(makeSun(false)), front);

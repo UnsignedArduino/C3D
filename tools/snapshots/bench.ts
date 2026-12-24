@@ -85,6 +85,15 @@ control.runInParallel(() => {
     const many = Snapshots.cubes(200, 9, null);
     Snapshots.addLights(many, 4, 4);
     Bench.run("cubes200_4lights", many, Snapshots.cam(0, 0, 9, 0, 0, 0));
+    // #if SpotLight
+    const spots = Snapshots.cubes(200, 9, Snapshots.makeSun(false));
+    for (let i = 0; i < 4; i++) {
+      const spot = Snapshots.makeSpot(i * 4 - 6, 8, 6, 0, 0, 0);
+      spot.range = 20;
+      spots.addChild(spot);
+    }
+    Bench.run("cubes200_4spots", spots, Snapshots.cam(0, 0, 9, 0, 0, 0));
+    // #endif
   }
   console.log("ALLDONE");
 });

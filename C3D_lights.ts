@@ -95,6 +95,23 @@ namespace C3D {
     }
   }
 
+  // shines along its local -Z, aim it with lookAt. each face gets one brightness,
+  // worked out at its middle, so split large faces near one into smaller ones.
+  // castShadow does nothing yet
+  export class SpotLight extends Light {
+    // fades linearly, down to nothing at this distance
+    public range: number = 10;
+    // from the middle of the cone to its edge, in radians
+    public angle: number = 0.6;
+    // 0 to 1, how much of the cone fades out towards its edge. 0 is a hard edge
+    public penumbra: number = 0.2;
+
+    public constructor() {
+      super();
+      this.type = LightType.Spot;
+    }
+  }
+
   export enum ShadowUpdate {
     EveryFrame,
     OnChange,
