@@ -723,7 +723,7 @@ Shadows add to these costs only when a shadow-casting light is active (see Shado
   should ignore lighting. Unlit surfaces are never shadowed.
 - **Gouraud will band hard** when a ramp has only three or four colours. The classic fix is ordered
   dithering: add a 4×4 Bayer offset to the level before the lookup, for one more table read per
-  pixel. Decide on it when Gouraud gets built. The same dither smooths `PCF2x2` shadow edges.
+  pixel. `PCF2x2` shadow edges need the same dither, so it gets built with those first (§11).
 - **Phong is not planned.** Per-pixel lighting means interpolating a normal, renormalizing it and
   computing a dot product for every light at every pixel. That costs several times what Gouraud does.
   With only a few colours per ramp, Phong's smoother diffuse shading is barely visible. Its real
@@ -1159,17 +1159,27 @@ labels. Design this layer before the core API settles.
    (§7). One dot product per face gives most of the visual payoff.
 4. **Done.** Directional shadows: the depth-only shadow pass, the G-buffers, the resolve pass, `Hard`
    filter, `View` and `Fixed` fit, `ShadowUpdate`, `renderer.shadows` and `drawShadowMap`.
-5. The other mesh builders and Gouraud shading, with its per-slot $C_i$ interpolants.
-6. **Done,** ahead of steps 3 to 5. UVs in the vertex stride and the textured rasterizer path (§6).
-7. `SpotLight` and `PointLight` with their shadows, `PCF2x2`, and fog.
-8. `Engine.start`, `Billboard` and `raycast`.
-9. Blocks façade.
+5. **Done.** UVs in the vertex stride and the textured rasterizer path (§6).
+6. `Mesh.plane`, `sphere`, `cylinder` and `cone`.
+7. Several shadow lights at once: one `contrib` plane and one map per light, and `maxShadowLights` (§7).
+   Tested with directional lights.
+8. `SpotLight` and its shadow, which needs a single perspective map.
+9. `PointLight` and its cube-map shadow. Then decide on per-pixel falloff (§7, Open questions).
+10. `PCF2x2`, and the ordered dithering that smooths its edges.
+11. Gouraud shading, with its per-slot $C_i$ interpolants and the dithering from step 10.
+12. Fog.
+13. `Engine.start`, `Billboard`, `raycast`, `Mesh.fromHeightmap` and `Model.fromOBJ`.
+14. Blocks façade.
 
-Step 2's strided buffer and clipper get more expensive to change the longer they wait. Shadows come
-straight after directional lighting for the same reason: the G-buffer changes what every span loop
-writes, so building it before the Gouraud loop exists means writing that loop once rather than
-retrofitting it. The flat and textured loops already exist and will need their framebuffer write
-changed. After step 4, the order is flexible.
+Shadows came straight after directional lighting because the G-buffer changes what every span loop
+writes. Gouraud comes after the other light types and their shadows for the same reason: per-pixel
+falloff could add a normal to the G-buffer, and several shadow lights add a $C_i$ per slot. Waiting
+means the Gouraud loop, and the per-vertex lighting behind it, get written once with every light type in
+place. Until then, spot and point lights give each face a single level, so large faces near one look
+evenly lit.
+
+Several shadow lights come before spot and point lights because their shadows need the slots too. The
+rest is flexible: the mesh builders and fog don't depend on the other steps.
 
 ---
 
