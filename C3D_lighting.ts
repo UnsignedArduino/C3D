@@ -5,7 +5,25 @@ namespace C3D {
   // lights with a position and a range:
   //   x y z  direction towards the light, x y z  intensity  range
   //   cosine at the edge of the cone  1 / (cosine where the fade starts - that)
-  const LOCAL_LIGHT_STRIDE = 10;
+  //   shadow strength  direction again, x y z, which always stays in world space
+  const LOCAL_LIGHT_STRIDE = 14;
+
+  // Added in _shadeLocal's inputs, because lights and faces are often at whole
+  // coordinates. V8 keeps throwing away optimized code when it meets a whole number
+  // where there usually isn't one (simulator-performance.md §1). Too small to see.
+  const NUDGE_LIGHT = 1.3e-7;
+  const NUDGE_FACE = 1.1e-8;
+  const NEARLY_1 = 1 - 1.1e-9;
+
+  // A spot light's contrib also holds a code for how quickly the face's depth changes
+  // across the shadow map, which ShadowPass needs to know how much to forgive:
+  //   contrib | (code << CONTRIB_BITS)
+  // The slope is SHADOW_SLOPE_MIN * 2 ** (code / 4), rounded up. Together they stay
+  // under 30 bits, so V8 still stores them as small integers.
+  export const CONTRIB_BITS = 20;
+  export const SHADOW_SLOPE_CODES = 64;
+  export const SHADOW_SLOPE_MIN = 1 / 16;
+  const INV_LN2 = 1 / Math.log(2);
 
   // Works out how bright each face is, and turns brightness into colour at the end
   // of the frame. In between, anything that changes a pixel's brightness only has
@@ -20,6 +38,10 @@ namespace C3D {
     private _localLightBuf: number[] = []; // LOCAL_LIGHT_STRIDE numbers per light
     // same layout, but in the model's space and only the lights that reach it
     private _localLightTransformedBuf: number[] = [];
+    // shadow slot per light, or -1, for both of the above
+    private _localLightSlotBuf: number[] = [];
+    private _localLightTransformedSlotBuf: number[] = [];
+    private _localSlotCount: number = 0;
     // brightness from all of them together, per original face
     private _faceLocalBuf: number[] = [];
 
@@ -31,7 +53,7 @@ namespace C3D {
     // results of shadeFaces, per original face
     public _faceLevelBuf: number[] = []; // level x 16
     // each shadow light's share of it, x 16. slot s of face i is at
-    // i * _contribStride + s
+    // i * _contribStride + s. spot lights have more in the top bits, see CONTRIB_BITS
     public _faceContribBuf: number[] = [];
     // the number of slots, but at least 1 because the rasterizer always writes one
     public _contribStride: number = 1;
@@ -41,24 +63,25 @@ namespace C3D {
     }
 
     // once per frame. a light's place in shadowLights is its slot
-    public begin(lights: Light[], shadowLights: DirectionalLight[]) {
+    public begin(lights: Light[], shadowLights: Light[]) {
       const lightBuf = this._lightBuf;
       let count = 0;
       this._localLightCount = 0;
+      this._localSlotCount = 0;
       this._slotCount = shadowLights.length;
       this._contribStride = shadowLights.length > 1 ? shadowLights.length : 1;
       for (let i = 0; i < lights.length; i++) {
-        if (lights[i].type == LightType.Spot) {
-          this._addSpotLight(lights[i] as SpotLight);
-          continue;
-        }
         let slot = -1;
         let strength = 0;
         for (let s = 0; s < shadowLights.length; s++) {
           if (lights[i] == shadowLights[s]) {
             slot = s;
-            strength = shadowLights[s].shadow.strength;
+            strength = shadowLights[s]._shadow.strength;
           }
+        }
+        if (lights[i].type == LightType.Spot) {
+          this._addSpotLight(lights[i] as SpotLight, slot, strength);
+          continue;
         }
         this._lightSlotBuf[count] = slot;
         const e = lights[i].worldMatrix.e;
@@ -78,7 +101,7 @@ namespace C3D {
       this._lightCount = count;
     }
 
-    private _addSpotLight(light: SpotLight) {
+    private _addSpotLight(light: SpotLight, slot: number, strength: number) {
       if (light.range <= 0) return;
       const buf = this._localLightBuf;
       const e = light.worldMatrix.e;
@@ -102,6 +125,12 @@ namespace C3D {
       buf[o + 7] = light.range;
       buf[o + 8] = outer;
       buf[o + 9] = inner > outer ? 1 / (inner - outer) : 1e10; // hard edge
+      buf[o + 10] = strength;
+      buf[o + 11] = buf[o + 3];
+      buf[o + 12] = buf[o + 4];
+      buf[o + 13] = buf[o + 5];
+      this._localLightSlotBuf[this._localLightCount] = slot;
+      if (slot >= 0) this._localSlotCount++;
       this._localLightCount++;
     }
 
@@ -127,12 +156,14 @@ namespace C3D {
         for (let i = 0; i < faceCount * stride; i++) faceContribBuf[i] = 0;
         return;
       }
-      if (this._slotCount == 0) {
-        // the loops below only write slots that have a light
-        for (let i = 0; i < faceCount; i++) faceContribBuf[i] = 0;
+      if (this._slotCount == 0 || this._localSlotCount > 0) {
+        // the loops below only write slots that have a directional light, and
+        // _shadeLocal only where its light reaches
+        for (let i = 0; i < faceCount * stride; i++) faceContribBuf[i] = 0;
       }
 
-      const hasLocal = this._localLightCount > 0 && this._shadeLocal(model);
+      const hasLocal =
+        this._localLightCount > 0 && this._shadeLocal(model, toFixed);
       const faceLocalBuf = this._faceLocalBuf;
 
       const m = model.worldMatrix.e;
@@ -258,12 +289,16 @@ namespace C3D {
 
     // adds up the lights with a position for every face, into _faceLocalBuf. false
     // if none of them reach the model, which leaves the buffer as it was. a pass of
-    // its own so that scenes with only directional lights don't pay for it
-    private _shadeLocal(model: Model): boolean {
+    // its own so that scenes with only directional lights don't pay for it. also
+    // writes the slots of the ones with shadows, which have to be 0 before
+    private _shadeLocal(model: Model, toFixed: number): boolean {
       const count = this._cullLocalLights(model);
       if (count == 0) return false;
 
       const lights = this._localLightTransformedBuf;
+      const slots = this._localLightTransformedSlotBuf;
+      const faceContribBuf = this._faceContribBuf;
+      const stride = this._contribStride;
       const faceLocalBuf = this._faceLocalBuf;
       const positions = model.mesh.positions;
       const indices = model.mesh.indices;
@@ -289,10 +324,20 @@ namespace C3D {
         const a = indices[f] * 3;
         const b = indices[f + 1] * 3;
         const c = indices[f + 2] * 3;
-        const cx = (positions[a] + positions[b] + positions[c]) / 3;
-        const cy = (positions[a + 1] + positions[b + 1] + positions[c + 1]) / 3;
-        const cz = (positions[a + 2] + positions[b + 2] + positions[c + 2]) / 3;
+        const cx =
+          (positions[a] + positions[b] + positions[c]) / 3 + NUDGE_FACE;
+        const cy =
+          (positions[a + 1] + positions[b + 1] + positions[c + 1]) / 3 +
+          NUDGE_FACE;
+        const cz =
+          (positions[a + 2] + positions[b + 2] + positions[c + 2]) / 3 +
+          NUDGE_FACE;
         let sum = 0;
+        // the world space normal and 1 / its length, once there's a use for them
+        let tx = 0;
+        let ty = 0;
+        let tz = 0;
+        let invLen = -1;
         for (let j = 0; j < count; j++) {
           const o = j * LOCAL_LIGHT_STRIDE;
           const vx = lights[o] - cx;
@@ -309,21 +354,50 @@ namespace C3D {
             gzz * vz * vz;
           if (distSq >= range * range || distSq <= 0) continue;
           const dist = Math.sqrt(distSq);
-          const cos =
-            (lights[o + 3] * vx + lights[o + 4] * vy + lights[o + 5] * vz) /
-            dist;
-          let cone = (cos - lights[o + 8]) * lights[o + 9];
+          // distance along the light's axis
+          const axial =
+            lights[o + 3] * vx + lights[o + 4] * vy + lights[o + 5] * vz;
+          let cone = (axial / dist - lights[o + 8]) * lights[o + 9];
           if (cone <= 0) continue;
-          if (cone > 1) cone = 1;
-          sum += (dot / dist) * cone * (1 - dist / range) * lights[o + 6];
-        }
-        if (sum != 0) {
-          // dot still has the length of the world space normal in it
-          const tx = n[0] * nx + n[3] * ny + n[6] * nz;
-          const ty = n[1] * nx + n[4] * ny + n[7] * nz;
-          const tz = n[2] * nx + n[5] * ny + n[8] * nz;
-          const len = Math.sqrt(tx * tx + ty * ty + tz * tz);
-          sum = len > 0 ? sum / len : 0;
+          if (cone > 1) cone = NEARLY_1;
+          if (invLen < 0) {
+            tx = n[0] * nx + n[3] * ny + n[6] * nz;
+            ty = n[1] * nx + n[4] * ny + n[7] * nz;
+            tz = n[2] * nx + n[5] * ny + n[8] * nz;
+            const len = Math.sqrt(tx * tx + ty * ty + tz * tz);
+            invLen = len > 0 ? NEARLY_1 / len : 0;
+          }
+          // how far the light is from the face's plane
+          const height = dot * invLen;
+          const add =
+            (height / dist) * cone * (1 - dist / range) * lights[o + 6];
+          sum += add;
+
+          const slot = slots[j];
+          if (slot < 0) continue;
+          let contrib = (add * lights[o + 10] * toFixed + 0.5) | 0;
+          if (contrib <= 0) continue;
+          if (contrib >= 1 << CONTRIB_BITS) contrib = (1 << CONTRIB_BITS) - 1;
+          // on the map, 1 / depth is linear across a flat face, and changes by
+          // sin / height per unit of tan, with sin from the angle between the
+          // normal and the light's axis. x range, so that it has no unit. steeper
+          // than 10 texels of depth per texel isn't worth forgiving
+          const facing =
+            (tx * lights[o + 11] +
+              ty * lights[o + 12] +
+              tz * lights[o + 13] +
+              NUDGE_FACE) *
+            invLen;
+          const sinSq = 1 - facing * facing;
+          let slope = sinSq > 0 ? (Math.sqrt(sinSq) * range) / height : 0;
+          const steepest = (10 * range) / axial;
+          if (slope > steepest) slope = steepest;
+          let code = 0;
+          if (slope > SHADOW_SLOPE_MIN) {
+            code = Math.ceil(4 * Math.log(slope / SHADOW_SLOPE_MIN) * INV_LN2);
+            if (code >= SHADOW_SLOPE_CODES) code = SHADOW_SLOPE_CODES - 1;
+          }
+          faceContribBuf[i * stride + slot] = contrib | (code << CONTRIB_BITS);
         }
         faceLocalBuf[i] = sum;
       }
@@ -355,9 +429,9 @@ namespace C3D {
         }
         const t = count * LOCAL_LIGHT_STRIDE;
         // the inverse of the world matrix is the normal matrix transposed
-        out[t] = n[0] * x + n[1] * y + n[2] * z;
-        out[t + 1] = n[3] * x + n[4] * y + n[5] * z;
-        out[t + 2] = n[6] * x + n[7] * y + n[8] * z;
+        out[t] = n[0] * x + n[1] * y + n[2] * z + NUDGE_LIGHT;
+        out[t + 1] = n[3] * x + n[4] * y + n[5] * z + NUDGE_LIGHT;
+        out[t + 2] = n[6] * x + n[7] * y + n[8] * z + NUDGE_LIGHT;
         // and a direction dotted with world space vectors takes the world matrix
         // transposed, to be dotted with the model's instead
         const dx = buf[o + 3];
@@ -370,6 +444,11 @@ namespace C3D {
         out[t + 7] = buf[o + 7];
         out[t + 8] = buf[o + 8];
         out[t + 9] = buf[o + 9];
+        out[t + 10] = model.receiveShadow ? buf[o + 10] : 0;
+        out[t + 11] = dx;
+        out[t + 12] = dy;
+        out[t + 13] = dz;
+        this._localLightTransformedSlotBuf[count] = this._localLightSlotBuf[i];
         count++;
       }
       return count;

@@ -336,6 +336,67 @@ namespace Snapshots {
   }
   // #endif
 
+  // #if SpotLightShadow
+  export function runSpotShadows(view: C3D.Camera) {
+    // the same as spot_floor, so only shadows may differ
+    const soft = spotScene();
+    const lamp = makeSpot(0, 4, 2, 0, -1, 0);
+    lamp.castShadow = true;
+    soft.addChild(lamp);
+    shoot("spot_shadow_floor", soft, view);
+    shootMap("spot_shadow_floor_map");
+
+    // low and wide, so it grazes the floor and part of the floor is behind it
+    const low = spotScene();
+    const torch = makeSpot(3, 0.2, 3, -1, -0.6, 0);
+    torch.angle = 1.1;
+    torch.range = 14;
+    torch.intensity = 3;
+    torch.castShadow = true;
+    low.addChild(torch);
+    shoot("spot_shadow_low", low, view);
+
+    // crossing shadows from two spots and a sun, in three slots
+    const mixed = spotScene();
+    const sun = makeSun(true);
+    sun.intensity = 0.4;
+    mixed.addChild(sun);
+    for (let side = -1; side <= 1; side += 2) {
+      const spot = makeSpot(side * 3, 3, 2, side, -1, 0);
+      spot.castShadow = true;
+      spot.shadow.mapSize = side < 0 ? 64 : 128;
+      mixed.addChild(spot);
+    }
+    shoot("spot_shadow_mixed", mixed, view);
+
+    // mirrored, unevenly scaled, unlit and opted-out models, at half strength
+    const odd = oddScene(null);
+    const wide = makeSpot(3, 4, 4, 0, 0, 0);
+    wide.angle = 1;
+    wide.range = 15;
+    wide.intensity = 2;
+    wide.castShadow = true;
+    wide.shadow.strength = 0.5;
+    odd.addChild(wide);
+    shoot("spot_shadow_odd", odd, view);
+
+    // only one slot, which has to go to the spot closest to the camera. the same as
+    // if only that one cast shadows
+    renderer.maxShadowLights = 1;
+    for (let all = 0; all < 2; all++) {
+      const ranked = spotScene();
+      for (let i = 0; i < 3; i++) {
+        const spot = makeSpot(i * 2 - 2, 3, i * 2 - 2, 0, -1, 0);
+        spot.intensity = 0.6;
+        spot.castShadow = all == 1 || i == 2;
+        ranked.addChild(spot);
+      }
+      shoot(all ? "spot_rank_all" : "spot_rank_one", ranked, view);
+    }
+    renderer.maxShadowLights = 4;
+  }
+  // #endif
+
   export function runAll() {
     const front = cam(0, 0, 5, 0, 0, 0);
     const high = cam(4, 5, 6, 0, -1, 0);
@@ -425,6 +486,9 @@ namespace Snapshots {
 
     // #if SpotLight
     runSpots(high);
+    // #endif
+    // #if SpotLightShadow
+    runSpotShadows(high);
     // #endif
 
     // back to unshadowed after shadowed and wireframe frames

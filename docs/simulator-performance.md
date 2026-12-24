@@ -130,6 +130,9 @@ r0 = s.retval;
      (`NUDGE_*_STEP` in `C3D_geometry.ts`). The same offset for every vertex isn't enough, because
      it cancels out in the subtraction.
    - Projected values that are exactly whole, such as `u/w = 0`. Fix: a constant offset (`NUDGE_*`).
+   - Lights, models and face centres at whole coordinates, and lengths of exactly 1, in the spot light
+     pass. Shading ~1300 faces went from about 4.4 to 1.6 ms. Fix: offsets on its inputs
+     (`NUDGE_LIGHT`, `NUDGE_FACE` and `NEARLY_1` in `C3D_lighting.ts`).
 
    Moving camera, all three versions running side by side, 20 s per round, after warm-up:
 
