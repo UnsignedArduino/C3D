@@ -300,6 +300,7 @@ function checkTriangleStats(st: C3D.RendererStats) {
 
 function convertStatTimingsToMs(st: C3D.RendererStats) {
   const convert = (t: number): number => {
+    // @ts-expect-error MakeCode Arcade implements roundWithPrecision
     return Math.roundWithPrecision(t / 1000, 3);
   };
 
