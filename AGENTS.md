@@ -86,8 +86,9 @@ order for everything not yet written. The two companion docs it references:
 3. **Cameras (shipped)** — `Camera`, `PerspectiveCamera`, `OrthographicCamera` in `C3D_camera.ts`.
 4. **Geometry and materials (core shipped)** — `Mesh` (flat `positions`/`indices`/`uvs` arrays,
    face/vertex normals, bounding radius), `Material` with `SingleColorMaterial`, `FaceColorMaterial`
-   and `TextureMaterial`, `CullMode`, and `Model` in `C3D_model.ts`. `Mesh.box` is
-   written; the other mesh builders and `Model.fromOBJ` aren't yet; see api-design.md §6.
+   and `TextureMaterial`, `CullMode`, and `Model` in `C3D_model.ts`. `Mesh.box`,
+   `plane`, `sphere`, `cylinder` and `cone` are written; `Mesh.fromHeightmap` and `Model.fromOBJ`
+   aren't yet; see api-design.md §6.
 5. **Scene and renderer (core shipped)** — `Scene`, `Renderer` and `RendererStats` in
    `C3D_renderer.ts`, which runs one class per stage: `GeometryStage` (`C3D_geometry.ts`), `Rasterizer`
    and `GBuffer` (`C3D_raster.ts`), `Lighting` (`C3D_lighting.ts`) and `ShadowPass`

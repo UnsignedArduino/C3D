@@ -154,6 +154,22 @@ const floor = new C3D.Model(
 );
 world.addChild(floor);
 
+// one of each built-in shape besides the box, up behind everything else and
+// tilted so the plane faces the camera
+const shapeMaterial = new C3D.TextureMaterial(letterTexture);
+const shapeMeshes = [
+  C3D.Mesh.plane(2, 2, 2, 2),
+  C3D.Mesh.sphere(1, 12, 8),
+  C3D.Mesh.cylinder(1, 2, 12),
+  C3D.Mesh.cone(1, 2, 12),
+];
+for (let i = 0; i < shapeMeshes.length; i++) {
+  const shape = new C3D.Model(shapeMeshes[i], shapeMaterial);
+  shape.position.set((i - 1.5) * 3, 4, -6);
+  shape.rotation.setFromEuler(0.6, 0, 0);
+  world.addChild(shape);
+}
+
 // const CUBE_AMOUNT = 1000;
 // for (let i = 0; i < CUBE_AMOUNT; i++) {
 //   const cubeModel = new C3D.Model(cubeMesh, cubeMaterial);

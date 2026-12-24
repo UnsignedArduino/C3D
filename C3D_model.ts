@@ -301,7 +301,218 @@ namespace C3D {
       return new Mesh(positions, indices, uvs);
     }
 
-    // other builders later
+    // Flat w x d rectangle centred on the origin, facing +Y. It is one-sided, so
+    // use CullMode.None to see it from below too. More segments give flat
+    // shading more faces to work with.
+    //
+    // Two triangles per cell, one row of cells after another from -Z to +Z, each
+    // row from -X to +X. The whole texture is shown once, its top towards -Z.
+    public static plane(
+      w: number = 1,
+      d: number = 1,
+      segsX: number = 1,
+      segsZ: number = 1,
+    ): Mesh {
+      segsX = Math.max(1, segsX | 0);
+      segsZ = Math.max(1, segsZ | 0);
+      const positions: number[] = [];
+      const indices: number[] = [];
+      const uvs: number[] = [];
+      for (let row = 0; row <= segsZ; row++) {
+        const v = row / segsZ;
+        for (let col = 0; col <= segsX; col++) {
+          const u = col / segsX;
+          positions.push((u - 0.5) * w);
+          positions.push(0);
+          positions.push((v - 0.5) * d);
+          uvs.push(u);
+          uvs.push(v);
+        }
+      }
+      for (let row = 0; row < segsZ; row++) {
+        Mesh._pushQuadRow(indices, segsX, row * (segsX + 1));
+      }
+      return new Mesh(positions, indices, uvs);
+    }
+
+    // Sphere centred on the origin, with its poles on the Y axis. segs (at least
+    // 3) go around it, rings (at least 2) are the bands from pole to pole.
+    //
+    // Triangles go band by band from +Y to -Y: segs triangles for the top band,
+    // 2 * segs for each middle band and segs for the bottom one. Each band starts
+    // at -Z and goes through -X, +Z and +X. The texture wraps around once like a
+    // world map, with its middle at +Z and its left and right edges at -Z.
+    public static sphere(
+      r: number = 1,
+      segs: number = 8,
+      rings: number = 6,
+    ): Mesh {
+      segs = Math.max(3, segs | 0);
+      rings = Math.max(2, rings | 0);
+      const positions: number[] = [];
+      const indices: number[] = [];
+      const uvs: number[] = [];
+      Mesh._pushTip(positions, uvs, segs, r, 0);
+      for (let ring = 1; ring < rings; ring++) {
+        const a = (ring / rings) * Math.PI;
+        Mesh._pushRing(
+          positions,
+          uvs,
+          segs,
+          r * Math.sin(a),
+          r * Math.cos(a),
+          ring / rings,
+        );
+      }
+      Mesh._pushTip(positions, uvs, segs, -r, 1);
+
+      // the tip has segs vertices, every ring after it segs + 1
+      let top = segs;
+      for (let i = 0; i < segs; i++) {
+        indices.push(top + i);
+        indices.push(top + i + 1);
+        indices.push(i);
+      }
+      for (let ring = 1; ring < rings - 1; ring++) {
+        Mesh._pushQuadRow(indices, segs, top);
+        top += segs + 1;
+      }
+      for (let i = 0; i < segs; i++) {
+        indices.push(top + segs + 1 + i);
+        indices.push(top + i + 1);
+        indices.push(top + i);
+      }
+      return new Mesh(positions, indices, uvs);
+    }
+
+    // Closed cylinder along the Y axis, centred on the origin. segs (at least 3)
+    // is the number of sides.
+    //
+    // Triangles: the side (2 * segs, starting at -Z and going through -X, +Z and
+    // +X), then the +Y cap (segs - 2), then the -Y cap (segs - 2). The texture
+    // wraps around the side once, with its middle at +Z. Each cap shows a circle
+    // cut from the texture, the same way up as on a box.
+    public static cylinder(
+      r: number = 1,
+      h: number = 1,
+      segs: number = 8,
+    ): Mesh {
+      segs = Math.max(3, segs | 0);
+      const positions: number[] = [];
+      const indices: number[] = [];
+      const uvs: number[] = [];
+      Mesh._pushRing(positions, uvs, segs, r, h / 2, 0);
+      Mesh._pushRing(positions, uvs, segs, r, -h / 2, 1);
+      Mesh._pushQuadRow(indices, segs, 0);
+      Mesh._pushCap(positions, uvs, indices, segs, r, h / 2, true);
+      Mesh._pushCap(positions, uvs, indices, segs, r, -h / 2, false);
+      return new Mesh(positions, indices, uvs);
+    }
+
+    // Closed cone along the Y axis with its tip at +Y, centred on the origin
+    // halfway up. segs (at least 3) is the number of sides.
+    //
+    // Triangles: the side (segs, starting at -Z and going through -X, +Z and +X),
+    // then the -Y cap (segs - 2). The texture goes around the side once, with its
+    // top edge at the tip and its middle at +Z. The cap is like a cylinder's.
+    public static cone(r: number = 1, h: number = 1, segs: number = 8): Mesh {
+      segs = Math.max(3, segs | 0);
+      const positions: number[] = [];
+      const indices: number[] = [];
+      const uvs: number[] = [];
+      Mesh._pushTip(positions, uvs, segs, h / 2, 0);
+      Mesh._pushRing(positions, uvs, segs, r, -h / 2, 1);
+      for (let i = 0; i < segs; i++) {
+        indices.push(segs + i);
+        indices.push(segs + i + 1);
+        indices.push(i);
+      }
+      Mesh._pushCap(positions, uvs, indices, segs, r, -h / 2, false);
+      return new Mesh(positions, indices, uvs);
+    }
+
+    // segs + 1 vertices around the Y axis, from -Z through -X, +Z and +X back to
+    // -Z. The last one repeats the first position, because the texture's left and
+    // right edges meet there and need different uvs.
+    private static _pushRing(
+      positions: number[],
+      uvs: number[],
+      segs: number,
+      r: number,
+      y: number,
+      v: number,
+    ) {
+      for (let i = 0; i <= segs; i++) {
+        // % so both ends of the ring are exactly equal, with no crack between
+        const a = ((i % segs) / segs - 0.5) * 2 * Math.PI;
+        positions.push(r * Math.sin(a));
+        positions.push(y);
+        positions.push(r * Math.cos(a));
+        uvs.push(i / segs);
+        uvs.push(v);
+      }
+    }
+
+    // A point on the Y axis where segs triangles meet. Each triangle gets its own
+    // vertex, with u in the middle of its slice of the texture.
+    private static _pushTip(
+      positions: number[],
+      uvs: number[],
+      segs: number,
+      y: number,
+      v: number,
+    ) {
+      for (let i = 0; i < segs; i++) {
+        positions.push(0);
+        positions.push(y);
+        positions.push(0);
+        uvs.push((i + 0.5) / segs);
+        uvs.push(v);
+      }
+    }
+
+    // Two triangles for each of the cols cells between a row of cols + 1 vertices
+    // starting at top, and the row stored right after it.
+    private static _pushQuadRow(indices: number[], cols: number, top: number) {
+      const bottom = top + cols + 1;
+      for (let i = 0; i < cols; i++) {
+        indices.push(bottom + i);
+        indices.push(bottom + i + 1);
+        indices.push(top + i + 1);
+        indices.push(bottom + i);
+        indices.push(top + i + 1);
+        indices.push(top + i);
+      }
+    }
+
+    // Flat disc facing +Y or -Y, as a fan from its first rim vertex. That takes
+    // segs - 2 triangles, where a centre vertex would take segs.
+    private static _pushCap(
+      positions: number[],
+      uvs: number[],
+      indices: number[],
+      segs: number,
+      r: number,
+      y: number,
+      up: boolean,
+    ) {
+      const first = (positions.length / 3) | 0;
+      for (let i = 0; i < segs; i++) {
+        const a = (i / segs - 0.5) * 2 * Math.PI;
+        const x = Math.sin(a);
+        const z = Math.cos(a);
+        positions.push(r * x);
+        positions.push(y);
+        positions.push(r * z);
+        uvs.push(0.5 + x / 2);
+        uvs.push(up ? 0.5 + z / 2 : 0.5 - z / 2);
+      }
+      for (let i = 1; i < segs - 1; i++) {
+        indices.push(first);
+        indices.push(up ? first + i : first + i + 1);
+        indices.push(up ? first + i + 1 : first + i);
+      }
+    }
   }
 
   export abstract class Material {

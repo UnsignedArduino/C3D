@@ -19,7 +19,7 @@ up:
 | Math: `Vec3`, `Quat`, `Mat4`, `Mat3`, `EulerOrder`, `clamp1` | `C3D_math.ts` | Done |
 | Scene graph: `Object3D` | `C3D_object3d.ts` | Done |
 | Cameras: `Camera`, `PerspectiveCamera`, `OrthographicCamera`, `Frustum` | `C3D_camera.ts` | Done |
-| Geometry and materials: `Mesh`, `Material`, `CullMode`, `SingleColorMaterial`, `FaceColorMaterial`, `TextureMaterial`, `Model` | `C3D_model.ts` | Core done, including `Mesh.box`. The other mesh builders and `fromOBJ` not yet |
+| Geometry and materials: `Mesh`, `Material`, `CullMode`, `SingleColorMaterial`, `FaceColorMaterial`, `TextureMaterial`, `Model` | `C3D_model.ts` | Core done, including `Mesh.box`, `plane`, `sphere`, `cylinder` and `cone`. `fromHeightmap` and `fromOBJ` not yet |
 | Scene, renderer: `Scene`, `Renderer`, `RendererStats` | `C3D_renderer.ts`, with stages in `C3D_geometry.ts`, `C3D_raster.ts` and `C3D_lighting.ts` (§5) | Core done: transform, near/far/side clipping, per-model frustum culling, back/front-face culling, float z-buffer, single and per-face colour, perspective-correct textures, flat shading, shadow map and resolve passes, background image, wireframe, opt-in stats. Scene traversal and the clipper reuse their scratch arrays |
 | Lighting: `ShadeTable`, `ShadingMode`, `Light`, `DirectionalLight`, `LightShadow`, `DirectionalLightShadow`, `ShadowUpdate`, `ShadowFit` | `C3D_lights.ts` | Ambient, directional lights and `Flat` shading done. `SpotLight`, `PointLight` and Gouraud not yet |
 | Shadows | `C3D_lights.ts`, `C3D_shadows.ts` | Hard shadows from one directional light, following the view camera or fixed in place (`ShadowFit`), redrawn only when something changed (`ShadowUpdate`). Several shadow lights, spot and point shadows and `PCF2x2` not yet |
@@ -500,12 +500,12 @@ class Mesh {
     computeBoundingRadius(): void
 
     static box(w = 1, h = 1, d = 1): Mesh         // full side lengths, centred on the origin
+    static plane(w = 1, d = 1, segsX = 1, segsZ = 1): Mesh   // faces +Y, one-sided
+    static sphere(r = 1, segs = 8, rings = 6): Mesh          // poles on the Y axis
+    static cylinder(r = 1, h = 1, segs = 8): Mesh            // along Y, capped, centred on the origin
+    static cone(r = 1, h = 1, segs = 8): Mesh                // tip at +Y, capped, centred halfway up
 
     // not yet written
-    static plane(w = 1, d = 1, segsX = 1, segsZ = 1): Mesh
-    static sphere(r = 1, segs = 8, rings = 6): Mesh
-    static cylinder(r = 1, h = 1, segs = 8): Mesh
-    static cone(r = 1, h = 1, segs = 8): Mesh
     static fromHeightmap(img: Image, scale: Vec3): Mesh
 }
 
@@ -627,6 +627,16 @@ new Model(Mesh.box(), new TextureMaterial(crateImg))     // a texture
   it.
 - **`box` shows the whole texture on each face,** upright and unmirrored from outside, which is why
   it has 24 vertices and not 8.
+- **`sphere`, `cylinder` and `cone` wrap the texture around Y once,** unmirrored from outside, with its
+  middle at +Z and its left and right edges meeting at −Z. The vertices at −Z are doubled, since they
+  need both u = 0 and u = 1. A sphere pole or cone tip has one vertex per triangle, with u in the
+  middle of that triangle's slice.
+- **`cylinder` and `cone` caps show a circle cut from the texture,** the same way up as the ±Y faces of
+  `box`. Each is a fan from a rim vertex (`segs − 2` triangles), which is cheaper than a fan around a
+  centre vertex (`segs`) and looks the same with one light level per face.
+- **Segment counts are rounded down and clamped** to the smallest that gives a valid shape: 1 for
+  `plane`, 3 around the round shapes, 2 rings for `sphere`. `sphere` has `2 · segs · (rings − 1)`
+  triangles, 80 by default; `cylinder` has `4 · segs − 4` (28) and `cone` `2 · segs − 2` (14).
 - **Builders document their triangle order** (e.g. `box`: +X, −X, +Y, −Y, +Z, −Z, two triangles
   each), so a `FaceColorMaterial` colour array can be written for them by hand. That order survives
   `computeVertexNormals`.
@@ -1160,7 +1170,7 @@ labels. Design this layer before the core API settles.
 4. **Done.** Directional shadows: the depth-only shadow pass, the G-buffers, the resolve pass, `Hard`
    filter, `View` and `Fixed` fit, `ShadowUpdate`, `renderer.shadows` and `drawShadowMap`.
 5. **Done.** UVs in the vertex stride and the textured rasterizer path (§6).
-6. `Mesh.plane`, `sphere`, `cylinder` and `cone`.
+6. **Done.** `Mesh.plane`, `sphere`, `cylinder` and `cone`.
 7. Several shadow lights at once: one `contrib` plane and one map per light, and `maxShadowLights` (§7).
    Tested with directional lights.
 8. `SpotLight` and its shadow, which needs a single perspective map.
@@ -1179,7 +1189,7 @@ place. Until then, spot and point lights give each face a single level, so large
 evenly lit.
 
 Several shadow lights come before spot and point lights because their shadows need the slots too. The
-rest is flexible: the mesh builders and fog don't depend on the other steps.
+rest is flexible: fog doesn't depend on the other steps.
 
 ---
 
