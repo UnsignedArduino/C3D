@@ -827,13 +827,18 @@ field on `Scene`).
 
 **Not yet:** `PCF2x2`, and point shadows.
 
-**Before point shadows work,** two things that spot shadows rely on have to change:
+**To build for point shadows** (the design is under Behaviour):
 
-- The slope code in `_shadeLocal` uses the angle between the face's normal and the light's one axis. A
-  cube has a different axis per side, and one face can cover several sides.
-- The depth-only loop interpolates depth linearly across a triangle. That is right for NDC depth, but
-  not for the view depth that Behaviour below says a point light stores. Either keep NDC depth in the
-  map and convert the pixel's largest component to it, or interpolate something else.
+- `PointLightShadow`, with six cameras, six maps and six records of what was last drawn.
+- `ShadowPass._renderMap` once per side. Culling, clipping and `_drawDepth` stay as they are, with a
+  `bias` of 0 like spot lights.
+- `ShadowPass.pickLights` taking point lights, ranked with the spot lights.
+- `ShadowPass._applyPoint`, the per-pixel test.
+- A slope code for point lights in `Lighting._shadeLocal`, which now assumes the light has an axis.
+- A way for `renderer.drawShadowMap` to show six maps. At the default size, a 3×2 grid is 192×128, which
+  doesn't fit on the screen.
+- Snapshot scenes with shadows on all six sides, casters across the seams between sides, and a point
+  light next to a spot light in the same place, plus benchmarks with cached and redrawn maps.
 
 #### Where the test runs
 
@@ -919,8 +924,8 @@ $$
 
 Per pixel that is 4 adds, 4 multiply-adds, one reciprocal for the divide by $w$, two multiplies to
 get texel coordinates, a `| 0` each, one map read and one compare. Point lights use
-$M = (P\,V)^{-1}\, S^{-1}$ to get the world position, then subtract the light position to pick a cube
-face (below).
+$M = T(-\mathbf{l})\, (P\,V)^{-1}\, S^{-1}$ instead, with $\mathbf{l}$ the light's position, to get the
+vector from the light to the pixel and pick a side of the cube with it (see Behaviour).
 
 #### API
 
@@ -960,9 +965,8 @@ class SpotLightShadow extends LightShadow {
     readonly camera: PerspectiveCamera   // fov from the light's angle, up to 160°, far from its range
 }
 
-class PointLightShadow extends LightShadow {   // a cube map: 6 maps of mapSize²
+class PointLightShadow extends LightShadow {   // a cube map: 6 maps of mapSize², each with a camera
     mapSize: number = 64
-    facesPerFrame: number = 6                  // fewer staggers the cube across frames
 }
 ```
 
@@ -1039,14 +1043,33 @@ ground.castShadow = false                     // a floor almost never shadows an
 - **Nothing outside a spot light's map is shadowed.** The map covers the cone, up to a half-angle of 1.4,
   where a flat map already stretches a lot. Past that the light still shines, without shadows. A large
   face can also be lit outside the cone, because it only has one level.
-- **Point lights store per-face view depth**, not distance. The resolve picks the cube face from the
-  largest component of the light-to-pixel vector $\mathbf{v}$ and compares against
-  $\max(|v_x|, |v_y|, |v_z|)$, so no `sqrt` is needed. Each face culls casters to its own 90°
-  frustum within `range`, so all six faces together cost roughly one or two depth-only views of the
-  casters in range.
-- **`facesPerFrame`** spreads a point light's cube across frames: at 2, a full refresh takes three
-  frames. Use it to keep each frame's CPU under the 20 ms yield cliff
-  (simulator-performance.md §3).
+- **Point lights use a cube map** (not built yet): six 90° cameras at the light, facing ±X, ±Y and ±Z in
+  world space, with `far` at `range`. They ignore the light's rotation, so turning it redraws nothing.
+  - **Every side that needs a redraw gets it in the same frame.** Spreading the sides over several frames
+    was considered and dropped: if the light moved partway through, the sides would be drawn from
+    different places, and shadows would break where they meet.
+  - **Each side has its own snapshot for `OnChange`,** so a side whose casters didn't change keeps its
+    map. A character walking past a lamp only redraws the sides that see it, before or after the move.
+    Moving the light redraws all six, and so do `needsUpdate` and a new `mapSize`.
+  - **The resolve picks the side from the largest component** of the light-to-pixel vector $\mathbf{v}$,
+    ignoring signs. Dividing the other two by it gives the place on that side's map. That can land
+    exactly on the far edge, so clamp it to the last texel.
+  - **One reciprocal per pixel is enough,** like for spot lights. $M$ gives $(w\mathbf{v}, w)$, and
+    neither picking the side nor the division needs $w$ taken out first. With $a$ the largest component
+    of $w\mathbf{v}$ without its sign, the texel comes from the other two times $1/a$, and the depth from
+    $w/a$. $w$ is positive for every visible pixel, so it can't flip the side.
+  - **Maps store NDC depth, like spot maps.** `_drawDepth` interpolates linearly across a triangle, which
+    is right for NDC depth but not for view depth. The sides share `near` and `far`, so one formula turns
+    a pixel's depth into it: $(f + n)/(f - n) - k\,w/a$, with $k$ as for spot lights. No `sqrt` is needed.
+  - **The receiver bias assumes $\sin\theta = 1$,** so the slope code holds $range / h$. The real angle
+    depends on the side, and one face can cover several. The guess is exact for a floor seen by a sideways
+    camera, where the slope matters most. Straight below the light it should be 0, but there it only
+    forgives one texel, about 3% of the distance at the default `mapSize`. The 10 texel cap uses the
+    distance to the middle of the face, since there's no axis to measure along.
+  - **There is no direction without shadows,** unlike a spot light's map. In return, a texel is about
+    three times as wide as in a default spot light's map, because 64 of them cover 90°.
+  - **A model around the light, like a lampshade or bulb, needs `castShadow = false`,** or it blocks all of
+    the light.
 - **Shadow slots.** Each shadow-casting light takes one plane of `contrib`. Past
   `maxShadowLights`, shadow lights still shine but render unshadowed. Directional lights go first, and
   siblings added to the scene earlier before later ones, since they have no position to rank by. Spot
@@ -1071,7 +1094,7 @@ real numbers are lower.
 | Work | Cost |
 |---|---|
 | Directional or spot map, re-rendered | About one depth-only view of the casters in range (128² ≈ the screen's 19 200 pixels) |
-| Point-light cube, all six faces | About one or two depth-only views, since each face culls to its sixth |
+| Point-light cube, all six sides | About one or two depth-only views, since each side only draws the casters in its sixth. Less when only some sides changed |
 | Resolve, per shadowed light | ≤ ~100 ns × the pixels it touches: ~2 ms full screen, much less after $C_i = 0$ skips |
 | Extra main-pass writes | ~0.8 ns per value per drawn pixel: base colour, $U$, and one $C_i$ per slot |
 
