@@ -397,6 +397,201 @@ namespace Snapshots {
   }
   // #endif
 
+  // #if PointLight
+  export function makePoint(x: number, y: number, z: number): C3D.PointLight {
+    const point = new C3D.PointLight();
+    point.position.set(x, y, z);
+    return point;
+  }
+
+  export function runPoints(view: C3D.Camera) {
+    // low, between the box and the ball, so they're lit on the sides facing it
+    const low = spotScene();
+    low.addChild(makePoint(0, 0.5, 0.5));
+    shoot("point_floor", low, view);
+
+    // balls on all six sides of the light, for the directions a cone would miss
+    const around = new C3D.Scene();
+    around.background = 15;
+    around.ambient = 0.1;
+    for (let i = 0; i < 6; i++) {
+      const ball = new C3D.Model(
+        C3D.Mesh.sphere(0.8, 12, 8),
+        new C3D.SingleColorMaterial(i + 2),
+      );
+      const d = i & 1 ? 2 : -2;
+      ball.position.set(i < 2 ? d : 0, i >> 1 == 1 ? d : 0, i > 3 ? d : 0);
+      around.addChild(ball);
+    }
+    around.addChild(makePoint(0, 0, 0));
+    shoot("point_around", around, view);
+
+    // mirrored, unevenly scaled and unlit models. a cone that goes all the way
+    // around is the same as a point light, so the two images have to match
+    for (let i = 0; i < 2; i++) {
+      const odd = oddScene(null);
+      if (i == 0) {
+        const point = makePoint(1, 2, 2);
+        point.range = 15;
+        odd.addChild(point);
+      } else {
+        const spot = makeSpot(1, 2, 2, 0, 0, 0);
+        spot.range = 15;
+        spot.angle = Math.PI;
+        spot.penumbra = 0;
+        odd.addChild(spot);
+      }
+      shoot(i ? "point_odd_as_spot" : "point_odd", odd, view);
+    }
+
+    // without shadows, next to a spot light and a sun that both have them
+    const mixed = spotScene();
+    const sun = makeSun(true);
+    sun.intensity = 0.4;
+    mixed.addChild(sun);
+    const spot = makeSpot(3, 3, 2, 1, -1, 0);
+    spot.castShadow = true;
+    mixed.addChild(spot);
+    const lamp = makePoint(-3, 1, 1);
+    lamp.range = 6;
+    mixed.addChild(lamp);
+    shoot("point_mixed", mixed, view);
+
+    // out of reach or without a range, so this has to match main_high_sun
+    const far = mainScene(makeSun(false));
+    far.addChild(makePoint(0, 60, 0));
+    const none = makePoint(0, 2, 0);
+    none.range = 0;
+    far.addChild(none);
+    shoot("point_out_of_range", far, view);
+  }
+  // #endif
+
+  // #if PointLightShadow
+  // a room with a light in the middle, 6 units to every wall, and a ball in each of
+  // the given directions
+  function roomScene(directions: number[]): C3D.Scene {
+    const w = new C3D.Scene();
+    w.background = 15;
+    w.ambient = 0.1;
+    const wall = C3D.Mesh.plane(12, 12, 12, 12); // faces up
+    const turns = [
+      [0, 0, 0],
+      [Math.PI, 0, 0],
+      [Math.PI / 2, 0, 0],
+      [-Math.PI / 2, 0, 0],
+      [0, 0, Math.PI / 2],
+      [0, 0, -Math.PI / 2],
+    ];
+    for (let i = 0; i < 6; i++) {
+      const m = new C3D.Model(wall, new C3D.SingleColorMaterial(1));
+      m.rotation.setFromEuler(turns[i][0], turns[i][1], turns[i][2]);
+      m.position.set(0, -6, 0);
+      m.position.applyUnitQuat(m.rotation);
+      w.addChild(m);
+    }
+    const ball = C3D.Mesh.sphere(0.6, 12, 8);
+    for (let i = 0; i < directions.length; i += 3) {
+      const m = new C3D.Model(ball, new C3D.SingleColorMaterial(5));
+      m.position.set(directions[i], directions[i + 1], directions[i + 2]);
+      w.addChild(m);
+    }
+    const lamp = makePoint(0, 0, 0);
+    lamp.range = 14;
+    lamp.intensity = 1.5;
+    lamp.castShadow = true;
+    w.addChild(lamp);
+    return w;
+  }
+
+  export function runPointShadows(view: C3D.Camera) {
+    // the same as point_floor, so only shadows may differ
+    const low = spotScene();
+    const near = makePoint(0, 0.5, 0.5);
+    near.castShadow = true;
+    near.shadow.mapSize = 48; // small enough for all six to fit in one image
+    low.addChild(near);
+    shoot("point_shadow_floor", low, view);
+    shootMap("point_shadow_floor_map");
+
+    // a shadow on every side, seen from two opposite corners of the room
+    const a = cam(5.5, 5, 5.7, -1, -1, -1);
+    const b = cam(-5.5, -5, -5.7, 1, 1, 1);
+    const middles = [
+      -2.5, 0, 0, 2.5, 0, 0, 0, -2.5, 0, 0, 2.5, 0, 0, 0, -2.5, 0, 0, 2.5,
+    ];
+    const sides = roomScene(middles);
+    shoot("point_shadow_sides_a", sides, a);
+    shoot("point_shadow_sides_b", sides, b);
+    // and across the seams, where two or three sides meet
+    const edges = [
+      2, 2, 0, -2, 0, 2, 0, -2, -2, 1.6, 1.6, 1.6, -1.6, -1.6, -1.6, -2, 2, 0,
+      1.6, -1.6, 1.6, 0, 2, -2,
+    ];
+    const seams = roomScene(edges);
+    shoot("point_shadow_seams_a", seams, a);
+    shoot("point_shadow_seams_b", seams, b);
+
+    // next to a spot light in the same place, whose shadows should land in the same
+    // spots, in two slots
+    const both = spotScene();
+    for (let i = 0; i < 2; i++) {
+      const light: C3D.Light = i
+        ? makeSpot(0, 4, 2, 0, -1, 0)
+        : makePoint(0, 4, 2);
+      light.castShadow = true;
+      light.intensity = 0.7;
+      both.addChild(light);
+    }
+    shoot("point_shadow_with_spot", both, view);
+
+    // mirrored, unevenly scaled, unlit and opted-out models, at half strength
+    const odd = oddScene(null);
+    const half = makePoint(1, 3, 3);
+    half.range = 15;
+    half.intensity = 2;
+    half.castShadow = true;
+    half.shadow.strength = 0.5;
+    odd.addChild(half);
+    shoot("point_shadow_odd", odd, view);
+
+    // each pair below has to match. a map that only redraws the sides that changed
+    // against one that's all new, after moving a ball from one side to another,
+    // removing one, and turning the light
+    for (let fresh = 0; fresh < 2; fresh++) {
+      const w = roomScene(middles);
+      const lamp = w.children[w.children.length - 1];
+      if (!fresh) renderer.render(w, a);
+      w.children[6].position.set(-1.5, 1, 2);
+      w.children[8].visible = false;
+      lamp.rotation.setFromEuler(0.4, 1, 0.2);
+      shoot(fresh ? "point_moved_fresh" : "point_moved", w, a);
+    }
+    // moving the light has to redraw all of them
+    for (let fresh = 0; fresh < 2; fresh++) {
+      const w = roomScene(edges);
+      const lamp = w.children[w.children.length - 1];
+      if (!fresh) renderer.render(w, a);
+      lamp.position.set(0.7, -0.4, 0.3);
+      shoot(fresh ? "point_light_moved_fresh" : "point_light_moved", w, a);
+    }
+    // only one slot, which has to go to the point light because it's closer to the
+    // camera than the spot light
+    renderer.maxShadowLights = 1;
+    for (let all = 0; all < 2; all++) {
+      const ranked = spotScene();
+      const close = makePoint(2, 2, 2);
+      close.castShadow = true;
+      ranked.addChild(close);
+      const away = makeSpot(-2, 3, -2, 0, -1, 0);
+      away.castShadow = all == 1;
+      ranked.addChild(away);
+      shoot(all ? "point_rank_all" : "point_rank_one", ranked, view);
+    }
+    renderer.maxShadowLights = 4;
+  }
+  // #endif
+
   export function runAll() {
     const front = cam(0, 0, 5, 0, 0, 0);
     const high = cam(4, 5, 6, 0, -1, 0);
@@ -489,6 +684,12 @@ namespace Snapshots {
     // #endif
     // #if SpotLightShadow
     runSpotShadows(high);
+    // #endif
+    // #if PointLight
+    runPoints(high);
+    // #endif
+    // #if PointLightShadow
+    runPointShadows(high);
     // #endif
 
     // back to unshadowed after shadowed and wireframe frames

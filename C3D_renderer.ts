@@ -123,8 +123,8 @@ namespace C3D {
     public shadows: boolean = true;
 
     // how many lights can have shadows at once. directional lights go first, in the
-    // order they were added to the scene, then the spot lights closest to the
-    // camera. any past the limit still shine, but nothing blocks them
+    // order they were added to the scene, then the spot and point lights closest to
+    // the camera. any past the limit still shine, but nothing blocks them
     public maxShadowLights: number = 4;
 
     // debug view: draws triangle edges instead of filling them. there is no depth
@@ -192,9 +192,19 @@ namespace C3D {
 
     // debug view of a light's shadow map, one pixel per texel, with its top left
     // at (x, y). draws nothing where the map is empty, and nothing at all if the
-    // light has no map yet. call it after render, which overwrites its target
-    public drawShadowMap(light: Light, target: Image, x: number, y: number) {
-      if (light._shadow) ShadowPass.drawMap(light._shadow, target, x, y);
+    // light has no map yet. call it after render, which overwrites its target. a
+    // point light has six maps, side picks one and other lights ignore it
+    public drawShadowMap(
+      light: Light,
+      target: Image,
+      x: number,
+      y: number,
+      side: CubeSide = CubeSide.PositiveX,
+    ) {
+      const shadow = light._shadow;
+      if (!shadow) return;
+      const index = shadow._maps.length > 1 ? side : 0;
+      ShadowPass.drawMap(shadow, index, target, x, y);
     }
 
     // the first shadow light's map as a new image. kept for tools/snapshots,

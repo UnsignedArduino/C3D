@@ -5,7 +5,8 @@ namespace C3D {
   // lights with a position and a range:
   //   x y z  direction towards the light, x y z  intensity  range
   //   cosine at the edge of the cone  1 / (cosine where the fade starts - that)
-  //   shadow strength  direction again, x y z, which always stays in world space
+  //   shadow strength  direction again, x y z, which always stays in world space, or
+  //   0 0 0 for a point light, whose shadow map doesn't have an axis
   const LOCAL_LIGHT_STRIDE = 14;
 
   // Added in _shadeLocal's inputs, because lights and faces are often at whole
@@ -15,8 +16,8 @@ namespace C3D {
   const NUDGE_FACE = 1.1e-8;
   const NEARLY_1 = 1 - 1.1e-9;
 
-  // A spot light's contrib also holds a code for how quickly the face's depth changes
-  // across the shadow map, which ShadowPass needs to know how much to forgive:
+  // A spot or point light's contrib also holds a code for how quickly the face's
+  // depth changes across the shadow map, which ShadowPass needs to know how much to forgive:
   //   contrib | (code << CONTRIB_BITS)
   // The slope is SHADOW_SLOPE_MIN * 2 ** (code / 4), rounded up. Together they stay
   // under 30 bits, so V8 still stores them as small integers.
@@ -53,7 +54,8 @@ namespace C3D {
     // results of shadeFaces, per original face
     public _faceLevelBuf: number[] = []; // level x 16
     // each shadow light's share of it, x 16. slot s of face i is at
-    // i * _contribStride + s. spot lights have more in the top bits, see CONTRIB_BITS
+    // i * _contribStride + s. spot and point lights have more in the top bits, see
+    // CONTRIB_BITS
     public _faceContribBuf: number[] = [];
     // the number of slots, but at least 1 because the rasterizer always writes one
     public _contribStride: number = 1;
@@ -83,6 +85,12 @@ namespace C3D {
           this._addSpotLight(lights[i] as SpotLight, slot, strength);
           continue;
         }
+        if (lights[i].type == LightType.Point) {
+          // the cosine is at least -1, so every direction is well inside this cone
+          const range = (lights[i] as PointLight).range;
+          this._addLocalLight(lights[i], range, 0, 0, 1, -3, 1, slot, strength);
+          continue;
+        }
         this._lightSlotBuf[count] = slot;
         const e = lights[i].worldMatrix.e;
         const x = e[8];
@@ -102,8 +110,6 @@ namespace C3D {
     }
 
     private _addSpotLight(light: SpotLight, slot: number, strength: number) {
-      if (light.range <= 0) return;
-      const buf = this._localLightBuf;
       const e = light.worldMatrix.e;
       const x = e[8];
       const y = e[9];
@@ -114,21 +120,50 @@ namespace C3D {
       const penumbra = Math.max(0, Math.min(1, light.penumbra));
       const outer = Math.cos(angle);
       const inner = Math.cos(angle * (1 - penumbra));
+      this._addLocalLight(
+        light,
+        light.range,
+        x * inv,
+        y * inv,
+        z * inv,
+        outer,
+        inner > outer ? 1 / (inner - outer) : 1e10, // hard edge
+        slot,
+        strength,
+      );
+    }
+
+    // x, y, z is the direction towards the light. see LOCAL_LIGHT_STRIDE for the rest
+    private _addLocalLight(
+      light: Light,
+      range: number,
+      x: number,
+      y: number,
+      z: number,
+      outer: number,
+      invFade: number,
+      slot: number,
+      strength: number,
+    ) {
+      if (range <= 0) return;
+      const buf = this._localLightBuf;
+      const e = light.worldMatrix.e;
       const o = this._localLightCount * LOCAL_LIGHT_STRIDE;
       buf[o] = e[12];
       buf[o + 1] = e[13];
       buf[o + 2] = e[14];
-      buf[o + 3] = x * inv;
-      buf[o + 4] = y * inv;
-      buf[o + 5] = z * inv;
+      buf[o + 3] = x;
+      buf[o + 4] = y;
+      buf[o + 5] = z;
       buf[o + 6] = light.intensity;
-      buf[o + 7] = light.range;
+      buf[o + 7] = range;
       buf[o + 8] = outer;
-      buf[o + 9] = inner > outer ? 1 / (inner - outer) : 1e10; // hard edge
+      buf[o + 9] = invFade;
       buf[o + 10] = strength;
-      buf[o + 11] = buf[o + 3];
-      buf[o + 12] = buf[o + 4];
-      buf[o + 13] = buf[o + 5];
+      const hasAxis = light.type == LightType.Point ? 0 : 1;
+      buf[o + 11] = x * hasAxis;
+      buf[o + 12] = y * hasAxis;
+      buf[o + 13] = z * hasAxis;
       this._localLightSlotBuf[this._localLightCount] = slot;
       if (slot >= 0) this._localSlotCount++;
       this._localLightCount++;
@@ -380,8 +415,9 @@ namespace C3D {
           if (contrib >= 1 << CONTRIB_BITS) contrib = (1 << CONTRIB_BITS) - 1;
           // on the map, 1 / depth is linear across a flat face, and changes by
           // sin / height per unit of tan, with sin from the angle between the
-          // normal and the light's axis. x range, so that it has no unit. steeper
-          // than 10 texels of depth per texel isn't worth forgiving
+          // normal and the light's axis. x range, so that it has no unit. a point
+          // light's maps face six ways and one face can be on several, so it has no
+          // axis and sin comes out as 1, the most it can be
           const facing =
             (tx * lights[o + 11] +
               ty * lights[o + 12] +
@@ -390,7 +426,9 @@ namespace C3D {
             invLen;
           const sinSq = 1 - facing * facing;
           let slope = sinSq > 0 ? (Math.sqrt(sinSq) * range) / height : 0;
-          const steepest = (10 * range) / axial;
+          // steeper than 10 texels of depth per texel isn't worth forgiving. only a
+          // point light has a cone wider than -1
+          const steepest = (10 * range) / (lights[o + 8] < -1 ? dist : axial);
           if (slope > steepest) slope = steepest;
           let code = 0;
           if (slope > SHADOW_SLOPE_MIN) {
