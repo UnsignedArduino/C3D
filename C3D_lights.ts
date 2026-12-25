@@ -117,6 +117,22 @@ namespace C3D {
     }
   }
 
+  // shines the same in every direction, so only its position matters. like a spot
+  // light, each face gets one brightness. a model around the light, like a bulb, needs
+  // castShadow = false or it blocks all of it
+  export class PointLight extends Light {
+    public readonly shadow: PointLightShadow;
+    // fades linearly, down to nothing at this distance
+    public range: number = 10;
+
+    public constructor() {
+      super();
+      this.type = LightType.Point;
+      this.shadow = new PointLightShadow();
+      this._shadow = this.shadow;
+    }
+  }
+
   export enum ShadowUpdate {
     EveryFrame,
     OnChange,
@@ -128,38 +144,39 @@ namespace C3D {
     Fixed, // stay on the sphere given to setBounds
   }
 
-  export class LightShadow {
-    public mapSize: number = 128;
-    // in halves of the distance between the light camera's near and far
-    public bias: number = 0.002;
-    public slopeBias: number = 1;
-    public strength: number = 1;
+  // the sides of a point light's shadow map, by the direction they face
+  export enum CubeSide {
+    PositiveX,
+    NegativeX,
+    PositiveY,
+    NegativeY,
+    PositiveZ,
+    NegativeZ,
+  }
 
-    // cannot redeclare fields in STS
-    // public readonly camera: Camera;
-    public _camera: Camera = null; // the same object as the subclass's camera
-    public _map: number[] = [];
-    // what the map was drawn with for OnChange
-    public _drawnStamps: number[] = [];
-    public _drawnMeshes: Mesh[] = [];
-    public _drawnCulls: CullMode[] = [];
-    public _drawnViewProjection: number[] = [];
-    public _drawnMapSize: number;
-    public _drawnBias: number;
-    public _drawnSlopeBias: number;
+  // the scene's depth as one camera sees it, and what it was drawn with for OnChange.
+  // internal, LightShadow has the settings
+  export class ShadowMap {
+    public readonly camera: Camera;
+    // NDC depth, 1e10 where there's nothing. the texel at (x, y) is at x * size + y
+    public readonly depths: number[] = [];
+    private _drawnStamps: number[] = [];
+    private _drawnMeshes: Mesh[] = [];
+    private _drawnCulls: CullMode[] = [];
+    private _drawnViewProjection: number[] = [];
+    private _drawnBias: number;
+    private _drawnSlopeBias: number;
 
-    public update: ShadowUpdate = ShadowUpdate.OnChange;
-    // re-render once on the next frame, in any mode. OnChange needs this after
-    // editing a mesh's arrays in place, which it can't detect
-    public needsUpdate: boolean = false;
+    public constructor(camera: Camera) {
+      this.camera = camera;
+    }
 
-    public constructor() {}
-
-    // moves the light's camera to where the map should be drawn from. view is the
-    // camera being rendered, with up to date matrices
-    public _updateCamera(light: Light, view: Camera): void {}
-
-    public _checkAndSnapshotDrawn(casters: Model[], camera: Camera): boolean {
+    // whether anything that affects the map is different from the last call
+    public checkAndSnapshotDrawn(
+      casters: Model[],
+      bias: number,
+      slopeBias: number,
+    ): boolean {
       let changed = false;
       const drawnStamps = this._drawnStamps;
       const drawnMeshes = this._drawnMeshes;
@@ -186,7 +203,7 @@ namespace C3D {
         changed = true;
       }
 
-      const e = camera.viewProjectionMatrix.e;
+      const e = this.camera.viewProjectionMatrix.e;
       for (let i = 0; i < 16; i++) {
         if (drawnViewProjection[i] !== e[i]) {
           drawnViewProjection[i] = e[i];
@@ -194,21 +211,41 @@ namespace C3D {
         }
       }
 
-      if (this._drawnMapSize != this.mapSize) {
-        this._drawnMapSize = this.mapSize;
+      if (this._drawnBias != bias) {
+        this._drawnBias = bias;
         changed = true;
       }
-      if (this._drawnBias != this.bias) {
-        this._drawnBias = this.bias;
-        changed = true;
-      }
-      if (this._drawnSlopeBias != this.slopeBias) {
-        this._drawnSlopeBias = this.slopeBias;
+      if (this._drawnSlopeBias != slopeBias) {
+        this._drawnSlopeBias = slopeBias;
         changed = true;
       }
 
       return changed;
     }
+  }
+
+  export class LightShadow {
+    public mapSize: number = 128;
+    // in halves of the distance between the light camera's near and far
+    public bias: number = 0.002;
+    public slopeBias: number = 1;
+    public strength: number = 1;
+
+    public update: ShadowUpdate = ShadowUpdate.OnChange;
+    // re-render once on the next frame, in any mode. OnChange needs this after
+    // editing a mesh's arrays in place, which it can't detect
+    public needsUpdate: boolean = false;
+
+    // one, or six for a point light, in CubeSide's order
+    public readonly _maps: ShadowMap[] = [];
+    // mapSize the last time all of them were up to date, undefined before that
+    public _drawnMapSize: number;
+
+    public constructor() {}
+
+    // moves the cameras to where the maps should be drawn from. view is the camera
+    // being rendered, with up to date matrices
+    public _updateCameras(light: Light, view: Camera): void {}
   }
 
   export class DirectionalLightShadow extends LightShadow {
@@ -225,7 +262,7 @@ namespace C3D {
     public constructor() {
       super();
       this.camera = new OrthographicCamera(20, -30, 10);
-      this._camera = this.camera;
+      this._maps.push(new ShadowMap(this.camera));
       this._center = new Vec3();
     }
 
@@ -236,7 +273,7 @@ namespace C3D {
       this.fit = ShadowFit.Fixed;
     }
 
-    public _updateCamera(light: Light, view: Camera): void {
+    public _updateCameras(light: Light, view: Camera): void {
       this.camera.worldMatrix.copy(light.worldMatrix);
       if (this.fit == ShadowFit.View) {
         this._fitToView(view);
@@ -320,10 +357,10 @@ namespace C3D {
     public constructor() {
       super();
       this.camera = new PerspectiveCamera(70, 0.1, 10);
-      this._camera = this.camera;
+      this._maps.push(new ShadowMap(this.camera));
     }
 
-    public _updateCamera(light: Light, view: Camera): void {
+    public _updateCameras(light: Light, view: Camera): void {
       const spot = light as SpotLight;
       const camera = this.camera;
       camera.worldMatrix.copy(spot.worldMatrix);
@@ -332,6 +369,65 @@ namespace C3D {
       // a flat map can't cover half the world, and stretches a lot before that
       camera.fovY = 2 * Math.max(0.01, Math.min(1.4, spot.angle));
       camera.updateMatrices(this.mapSize, this.mapSize);
+    }
+  }
+
+  // a cube map: one square map per side, each covering 90 degrees, so shadows work in
+  // every direction. the sides line up with the world's axes, so turning the light
+  // doesn't redraw them, and OnChange only redraws the ones that see a change
+  export class PointLightShadow extends LightShadow {
+    // in CubeSide's order
+    public readonly cameras: PerspectiveCamera[] = [];
+
+    public constructor() {
+      super();
+      this.mapSize = 64; // six of these are 1.5 times the texels of a 128 map
+      // the way each camera's right and up point. upright, except for the two that
+      // look straight up and down. ShadowPass._applyPoint has to match
+      this._addSide(0, 0, 1, 0, 1, 0);
+      this._addSide(0, 0, -1, 0, 1, 0);
+      this._addSide(1, 0, 0, 0, 0, 1);
+      this._addSide(1, 0, 0, 0, 0, -1);
+      this._addSide(-1, 0, 0, 0, 1, 0);
+      this._addSide(1, 0, 0, 0, 1, 0);
+    }
+
+    private _addSide(
+      rx: number,
+      ry: number,
+      rz: number,
+      ux: number,
+      uy: number,
+      uz: number,
+    ) {
+      const camera = new PerspectiveCamera(90, 0.1, 10);
+      const e = camera.worldMatrix.e;
+      e[0] = rx;
+      e[1] = ry;
+      e[2] = rz;
+      e[4] = ux;
+      e[5] = uy;
+      e[6] = uz;
+      // backwards is right x up
+      e[8] = ry * uz - rz * uy;
+      e[9] = rz * ux - rx * uz;
+      e[10] = rx * uy - ry * ux;
+      this.cameras.push(camera);
+      this._maps.push(new ShadowMap(camera));
+    }
+
+    public _updateCameras(light: Light, view: Camera): void {
+      const range = (light as PointLight).range;
+      const from = light.worldMatrix.e;
+      for (const camera of this.cameras) {
+        const e = camera.worldMatrix.e;
+        e[12] = from[12];
+        e[13] = from[13];
+        e[14] = from[14];
+        camera.near = Math.min(0.1, range / 100);
+        camera.far = range;
+        camera.updateMatrices(this.mapSize, this.mapSize);
+      }
     }
   }
 }

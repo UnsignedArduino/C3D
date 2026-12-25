@@ -210,9 +210,10 @@ sun.castShadow = true;
 // sun.shadow.setBounds(new C3D.Vec3(0, -1, 0), 10);
 sun.shadow.fit = C3D.ShadowFit.View;
 sun.shadow.mapSize = 256;
-// leaves room for the spot light to brighten the floor. any brighter and the floor
-// stays at the top level in one light's shadow, which hides it
-sun.intensity = 0.6;
+// dim, like the spot light below, so the floor stays under the top level where all
+// three lights reach it. any brighter and it can still be at the top level in one
+// light's shadow, which hides it. the point light's goes first, since it adds the least
+sun.intensity = 0.2;
 world.addChild(sun);
 
 // a spot light from the other side, so the shadows cross
@@ -221,6 +222,7 @@ spot.position.set(6, 9, -4);
 spot.lookAt(new C3D.Vec3(0, 0, 0));
 spot.range = 30; // the floor under the origin is about 13 away
 spot.angle = 0.5;
+spot.intensity = 0.4;
 spot.castShadow = true;
 spot.shadow.mapSize = 256;
 world.addChild(spot);
@@ -235,6 +237,20 @@ spotModel.rotation.setFromEuler(Math.PI / 2, 0, 0);
 spotModel.castShadow = false;
 spotModel.material.shading = C3D.ShadingMode.Unlit;
 spot.addChild(spotModel);
+
+// a point light low over the floor in front of the cube, shining in every direction
+const point = new C3D.PointLight();
+point.position.set(-1.5, -1, 1.5);
+point.castShadow = true;
+world.addChild(point);
+// a child of the light, so it follows it
+const pointModel = new C3D.Model(
+  C3D.Mesh.sphere(0.1, 8, 6),
+  new C3D.SingleColorMaterial(5),
+);
+pointModel.castShadow = false;
+pointModel.material.shading = C3D.ShadingMode.Unlit;
+point.addChild(pointModel);
 
 const renderer = new C3D.Renderer(picture);
 renderer.collectStats = true;
