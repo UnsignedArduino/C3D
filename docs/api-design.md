@@ -21,8 +21,8 @@ up:
 | Cameras: `Camera`, `PerspectiveCamera`, `OrthographicCamera`, `Frustum` | `C3D_camera.ts` | Done |
 | Geometry and materials: `Mesh`, `Material`, `CullMode`, `SingleColorMaterial`, `FaceColorMaterial`, `TextureMaterial`, `Model` | `C3D_model.ts` | Core done, including `Mesh.box`, `plane`, `sphere`, `cylinder` and `cone`. `fromHeightmap` and `fromOBJ` not yet |
 | Scene, renderer: `Scene`, `Renderer`, `RendererStats` | `C3D_renderer.ts`, with stages in `C3D_geometry.ts`, `C3D_raster.ts` and `C3D_lighting.ts` (§5) | Core done: transform, near/far/side clipping, per-model frustum culling, back/front-face culling, float z-buffer, single and per-face colour, perspective-correct textures, flat shading, shadow map and resolve passes, background image, wireframe, opt-in stats. Scene traversal and the clipper reuse their scratch arrays |
-| Lighting: `ShadeTable`, `ShadingMode`, `Light`, `DirectionalLight`, `LightShadow`, `DirectionalLightShadow`, `ShadowUpdate`, `ShadowFit` | `C3D_lights.ts` | Ambient, directional lights and `Flat` shading done. `SpotLight`, `PointLight` and Gouraud not yet |
-| Shadows | `C3D_lights.ts`, `C3D_shadows.ts` | Hard shadows from several directional lights at once (`maxShadowLights`), following the view camera or fixed in place (`ShadowFit`), redrawn only when something changed (`ShadowUpdate`). Spot and point shadows and `PCF2x2` not yet |
+| Lighting: `ShadeTable`, `ShadingMode`, `Light`, `DirectionalLight`, `SpotLight`, `LightShadow`, `DirectionalLightShadow`, `SpotLightShadow`, `ShadowUpdate`, `ShadowFit` | `C3D_lights.ts` | Ambient, directional and spot lights and `Flat` shading done. `PointLight` and Gouraud not yet |
+| Shadows | `C3D_lights.ts`, `C3D_shadows.ts` | Hard shadows from several directional and spot lights at once (`maxShadowLights`), redrawn only when something changed (`ShadowUpdate`). Directional ones follow the view camera or stay fixed in place (`ShadowFit`). Point shadows and `PCF2x2` not yet |
 | Fog | — | Designed (§7), not started |
 | Raycasting | — | Not started |
 | Arcade integration, blocks | — | Not started |
@@ -659,7 +659,7 @@ new Model(Mesh.box(), new TextureMaterial(crateImg))     // a texture
 ## 7. Lighting, shadows and fog (flat directional lighting and basic shadows done)
 
 Built so far: `ShadeTable`, `scene.ambient`, `DirectionalLight`, and the `Unlit` and `Flat` shading
-modes, plus hard shadows from directional lights. Spot and point lights, Gouraud, the rest of
+modes, spot lights, plus hard shadows from directional and spot lights. Point lights, Gouraud, the rest of
 shadows and fog are still designs.
 
 Everything in this section computes one thing: a brightness **level** for each face, vertex or
@@ -776,15 +776,18 @@ darkens to.
 
 How lighting runs:
 
-- **Flatten once per frame.** `Lighting.begin` copies the visible lights into one strided array,
-  `_lightBuf`, with `LIGHT_STRIDE` = 5 numbers per light: `x y z intensity strength`. `x y z` is the unit
-  world-space direction *towards* the light (its local +Z axis), so a face's brightness is a plain dot
-  product with its normal. One strided array matches `_vertexBuf` and costs hot functions one local
-  instead of one per attribute. Loop up to `_lightCount`, because the array never shrinks.
-- **The stride grows with the other light types.** Spot and point lights add type, position, range
-  and the cone's outer and inner cosines. The light's shadow slot, or −1, is in `_lightSlotBuf`
-  instead, because V8 stores whole numbers differently. Per-face
-  code then switches on an integer, which is why `type` is a field and not an overridden method.
+- **Flatten once per frame.** `Lighting.begin` copies the visible lights into two strided arrays.
+  Directional lights go into `_lightBuf`, with `LIGHT_STRIDE` = 5 numbers per light:
+  `x y z intensity strength`. `x y z` is the unit world-space direction *towards* the light (its local
+  +Z axis), so a face's brightness is a plain dot product with its normal. One strided array matches
+  `_vertexBuf` and costs hot functions one local instead of one per attribute. Loop up to `_lightCount`,
+  because the array never shrinks. The light's shadow slot, or −1, is in `_lightSlotBuf` instead,
+  because V8 stores whole numbers differently.
+- **Lights with a position have their own array and pass.** `_localLightBuf` has `LOCAL_LIGHT_STRIDE` =
+  14 numbers per light: position, direction, intensity, range, the cone's outer cosine, the inverse
+  width of its penumbra, shadow strength, and the direction again for shadows. `_shadeLocal` adds them up per face before the directional loop, which starts
+  from that sum, so scenes without such lights pay nothing. Point lights can use the same pass with a
+  cone that covers everything.
 - **Light in model space.** For each model, `shadeFaces` rotates each light direction into the
   model's local frame once. Lighting a face is then one dot product against the mesh's precomputed
   face normal. No matrix inverse is needed:
@@ -793,11 +796,15 @@ How lighting runs:
   - **Non-uniform scale:** use the columns of the normal matrix from `extractNormalMat` instead, and
     divide each face's result by the length of its transformed normal. That adds one normal transform
     and one square root per face.
-  - **Spot and point lights** will also need their position in model space, which does take the
-    inverse world matrix, and their range divided by the scale.
+  - **Spot and point lights** also need their position in model space. The inverse of the world matrix
+    is the normal matrix transposed, so that needs no separate inverse. Distances have to be world
+    distances, and dividing the range by the scale only works for uniform scale. Instead, the world
+    length of a model-space vector $\mathbf{v}$ is $\sqrt{\mathbf{v}^T G\,\mathbf{v}}$ with
+    $G = M^T M$, worked out once per model. That is exact for any scale, mirroring and shear included.
 - **One level per source face.** `shadeFaces` runs before clipping and stores the level × 16 in
   `_faceLevelBuf`. The rasterizers look it up by source face, so every piece of a clipped triangle
-  gets the same shade. Wireframe skips this stage.
+  gets the same shade. Wireframe skips this stage. Spot lights are measured at the middle of the face,
+  so a floor under one needs to be split up (`Mesh.plane`'s `segsX` and `segsZ`) for the cone to show.
 - **Cost.** Ambient is free. A directional light is one dot product per face (Flat) or per vertex
   (Gouraud). A point light costs about 4–5× a directional one (subtract, length, divide). A spot
   light is a point light plus one more dot product for the cone, with a linear fade between
@@ -812,12 +819,12 @@ field on `Scene`).
 ### Shadows
 
 **Built so far:** the shadow, main and resolve passes below, for up to `maxShadowLights` visible
-`DirectionalLight`s with `castShadow`. Each one's `shadow` has `mapSize`, `bias`, `slopeBias`, `strength`, `update`,
-`needsUpdate`, `camera`, `fit`, `distance` and `setBounds`, and models have `castShadow` and
+`DirectionalLight`s and `SpotLight`s with `castShadow`. Each one's `shadow` has `mapSize`, `bias`, `slopeBias`, `strength`, `update`,
+`needsUpdate` and `camera`, directional ones also have `fit`, `distance` and `setBounds`, and models have `castShadow` and
 `receiveShadow`. The filter is always hard. Both `ShadowFit`s and all three `ShadowUpdate` modes work.
 `renderer.shadows` turns all of it off, and `renderer.drawShadowMap` shows a light's map.
 
-**Not yet:** `PCF2x2`, and spot and point shadows.
+**Not yet:** `PCF2x2`, and point shadows.
 
 #### Where the test runs
 
@@ -911,7 +918,7 @@ face (below).
 ```ts
 class LightShadow {
     mapSize: number = 128         // texels per side; changing it reallocates on the next frame
-    bias: number = 0.002          // constant depth offset, in light depth units
+    bias: number = 0.002          // constant depth offset, in halves of the camera's near to far
     slopeBias: number = 1         // × each caster triangle's depth slope, applied at triangle setup
     strength: number = 1          // 0..1: the fraction of the light a shadow removes
     filter: ShadowFilter = ShadowFilter.Hard
@@ -941,7 +948,7 @@ enum ShadowFit {
 }
 
 class SpotLightShadow extends LightShadow {
-    readonly camera: PerspectiveCamera   // fov from the light's angle, far from its range
+    readonly camera: PerspectiveCamera   // fov from the light's angle, up to 160°, far from its range
 }
 
 class PointLightShadow extends LightShadow {   // a cube map: 6 maps of mapSize²
@@ -1006,6 +1013,23 @@ ground.castShadow = false                     // a floor almost never shadows an
   a flatter neighbour, which only got that neighbour's small caster bias. So the resolve also allows
   for the receiving face's own slope. $C_i$ gives the angle to the light, so `_receiverBiasBuf` holds
   one bias per possible value (one texel × tan, with tan capped at 10), and each pixel costs one lookup.
+- **Spot lights need another receiver bias,** for two reasons: $C_i$ also has falloff and the cone in it,
+  so it doesn't give the angle, and a texel covers more the farther away it is.
+  - A flat face's NDC depth is linear across a perspective map, so one number per face is exact at any
+    distance. With $h$ the distance from the light to the face's plane, $\theta$ the angle between the
+    face's normal and the light's axis, and $k = 2fn/(f - n)$, NDC depth changes by
+    $k \sin\theta / h$ per unit of $\tan$ across the map. It is capped at the same 10 texels.
+  - `_shadeLocal` stores $\sin\theta \cdot range / h$ as a 6-bit logarithmic code above the 20 bits of
+    $C_i$ (`CONTRIB_BITS`), so the rasterizers copy it along without knowing about it.
+    `_spotBiasBuf` holds the bias for each code.
+  - The constant `bias` is applied in the resolve, scaled by $1/distance^2$, instead of in the shadow
+    pass. Added to NDC depth directly, it would be worth far more world depth far from the light.
+  - It costs a little shadow at the edges, and on faces that get less than about one level from the
+    light a shadow can go missing.
+- **Pixels behind a spot light** ($w \le 0$) are skipped, since they could land on a valid texel.
+- **Nothing outside a spot light's map is shadowed.** The map covers the cone, up to a half-angle of 1.4,
+  where a flat map already stretches a lot. Past that the light still shines, without shadows. A large
+  face can also be lit outside the cone, because it only has one level.
 - **Point lights store per-face view depth**, not distance. The resolve picks the cube face from the
   largest component of the light-to-pixel vector $\mathbf{v}$ and compares against
   $\max(|v_x|, |v_y|, |v_z|)$, so no `sqrt` is needed. Each face culls casters to its own 90°
@@ -1015,15 +1039,17 @@ ground.castShadow = false                     // a floor almost never shadows an
   frames. Use it to keep each frame's CPU under the 20 ms yield cliff
   (simulator-performance.md §3).
 - **Shadow slots.** Each shadow-casting light takes one plane of `contrib`. Past
-  `maxShadowLights`, shadow lights still shine but render unshadowed. Siblings added to the scene
-  earlier get slots first, since a directional light has no position to rank by. Spot and point lights
-  should rank by distance to the camera instead. Unshadowed lights have no cap.
+  `maxShadowLights`, shadow lights still shine but render unshadowed. Directional lights go first, and
+  siblings added to the scene earlier before later ones, since they have no position to rank by. Spot
+  lights get what's left, closest to the camera first, and point lights should join them. Unshadowed
+  lights have no cap.
 - **Every slot is written for every drawn pixel,** zeros included. Otherwise a pixel would keep the
   share of a farther surface that was drawn there first.
 - **Several `View` fits all redraw when the camera moves.** Give secondary lights `Fixed` bounds, so
   their maps only redraw when a caster or the light changes.
-- **Point and spot lights only resolve inside their screen rectangle.** The renderer projects the
-  light's range sphere once per frame and loops the resolve over that rectangle only.
+- **Limiting the resolve to a light's screen rectangle isn't built.** The rectangle around the range
+  sphere is too small: a large face can be lit past the range, and its shadow would stop at the edge of
+  the rectangle. Pixels with $C_i = 0$ are already skipped after one read.
 - **`renderer.drawShadowMap`** draws a light's map into an image, from white for the nearest depth in
   it to black for the farthest. Empty texels leave the image as it was, and a light with no map yet
   draws nothing. It's for checking fit and bias, and isn't meant for gameplay.
@@ -1037,7 +1063,7 @@ real numbers are lower.
 |---|---|
 | Directional or spot map, re-rendered | About one depth-only view of the casters in range (128² ≈ the screen's 19 200 pixels) |
 | Point-light cube, all six faces | About one or two depth-only views, since each face culls to its sixth |
-| Resolve, per shadowed light | ≤ ~100 ns × the pixels it touches: ~2 ms full screen, much less after $C_i = 0$ skips and range rectangles |
+| Resolve, per shadowed light | ≤ ~100 ns × the pixels it touches: ~2 ms full screen, much less after $C_i = 0$ skips |
 | Extra main-pass writes | ~0.8 ns per value per drawn pixel: base colour, $U$, and one $C_i$ per slot |
 
 The biggest lever is `OnChange` with a `Fixed` fit: with a static sun over static geometry, the map
@@ -1048,6 +1074,9 @@ Each extra shadow light costs about 2.5 ms where most of the screen is lit: ~2.2
 and ~0.4 ms of `contrib` writes. The `main_*lights` benchmarks, with cached maps, take 5.2, 7.8, 10.3
 and 12.9 ms for one to four lights. Scenes with one shadow light or none didn't measurably change when
 slots were added.
+
+A spot light's shadow over about a third of the screen (`spot_shadow`) adds ~1.6 ms with a cached map,
+and redrawing its map from ~1300 triangles (`spot_redrawn`) another ~5 ms.
 
 #### Later
 
@@ -1189,7 +1218,7 @@ labels. Design this layer before the core API settles.
 6. **Done.** `Mesh.plane`, `sphere`, `cylinder` and `cone`.
 7. **Done.** Several shadow lights at once: one `contrib` plane and one map per light, and
    `maxShadowLights` (§7). Tested with directional lights.
-8. `SpotLight` and its shadow, which needs a single perspective map.
+8. **Done.** `SpotLight` and its shadow, which needs a single perspective map.
 9. `PointLight` and its cube-map shadow. Then decide on per-pixel falloff (§7, Open questions).
 10. `PCF2x2`, and the ordered dithering that smooths its edges.
 11. Gouraud shading, with its per-slot $C_i$ interpolants and the dithering from step 10.
@@ -1213,7 +1242,8 @@ rest is flexible: fog doesn't depend on the other steps.
 
 - **`tools/snapshots/snapshots.js` compares two versions of the engine**, pixel by pixel over fixed
   scenes (`capture`, `diff`) and by frame time (`bench`, `times`). It can build any commit, so there are
-  no stored baselines. Add a scene to `scenes.ts` for anything new that draws. A pure refactor or a
+  no stored baselines. Add a scene to `scenes.ts` for anything new that draws, between `// #if ClassName`
+  and `// #endif` if it needs a class that older commits don't have. A pure refactor or a
   caching change should differ by 0 pixels.
 - **The old benchmark scene is a worst case.** It has 1000 unit cubes in a ±5 box with the camera at
   z = 10, which gives ~112 covered pixels per triangle with ~93% of them z-rejected. It measures

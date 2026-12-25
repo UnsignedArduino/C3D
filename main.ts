@@ -143,16 +143,19 @@ behindFence.position.set(3, 0, -2);
 world.addChild(behindFence);
 
 // big enough to get clipped by the near plane, bent lines here mean the
-// perspective correction is wrong
+// perspective correction is wrong. split up because each face gets one brightness,
+// so the spot light's circle wouldn't show on just two triangles
+const floorMesh = C3D.Mesh.plane(40, 40, 40, 40);
+// repeat the texture 10 times
+for (let i = 0; i < floorMesh.uvs.length; i++) floorMesh.uvs[i] *= 10;
 const floor = new C3D.Model(
-  new C3D.Mesh(
-    [-20, -2, 20, 20, -2, 20, 20, -2, -20, -20, -2, -20],
-    [0, 1, 2, 0, 2, 3],
-    [0, 10, 10, 10, 10, 0, 0, 0],
-  ),
+  floorMesh,
   // new C3D.TextureMaterial(checkerTexture),
   new C3D.SingleColorMaterial(7),
 );
+floor.position.set(0, -2, 0);
+// nothing is below it, and drawing it into the shadow maps is slow
+floor.castShadow = false;
 world.addChild(floor);
 
 // one of each built-in shape besides the box, up behind everything else and
@@ -207,29 +210,31 @@ sun.castShadow = true;
 // sun.shadow.setBounds(new C3D.Vec3(0, -1, 0), 10);
 sun.shadow.fit = C3D.ShadowFit.View;
 sun.shadow.mapSize = 256;
-// with ambient, both suns together are about full brightness. any brighter and the
-// floor stays at the top level in one sun's shadow, which hides it
+// leaves room for the spot light to brighten the floor. any brighter and the floor
+// stays at the top level in one light's shadow, which hides it
 sun.intensity = 0.6;
 world.addChild(sun);
 
-// a dimmer sun from the other side, so the shadows cross
-const sun2Model = new C3D.Model(
-  C3D.Mesh.sphere(1, 12, 8),
+// a spot light from the other side, so the shadows cross
+const spot = new C3D.SpotLight();
+spot.position.set(6, 9, -4);
+spot.lookAt(new C3D.Vec3(0, 0, 0));
+spot.range = 30; // the floor under the origin is about 13 away
+spot.angle = 0.5;
+spot.castShadow = true;
+spot.shadow.mapSize = 256;
+world.addChild(spot);
+// a child of the light, so it follows and turns with it. the light shines along its
+// local -Z and a cone's tip is at +Y, so tip it back to point the open end forward
+const spotModel = new C3D.Model(
+  C3D.Mesh.cone(1, 2, 12),
   new C3D.SingleColorMaterial(4),
 );
-sun2Model.position.set(6, 9, -4);
-sun2Model.castShadow = false;
-sun2Model.material.shading = C3D.ShadingMode.Unlit;
-world.addChild(sun2Model);
-const sun2 = new C3D.DirectionalLight();
-sun2.position.set(6, 9, -4);
-sun2.lookAt(new C3D.Vec3(0, 0, 0));
-sun2.intensity = 0.4;
-sun2.castShadow = true;
-// sun2.shadow.setBounds(new C3D.Vec3(0, -1, 0), 10);
-sun2.shadow.fit = C3D.ShadowFit.View;
-sun2.shadow.mapSize = 256;
-world.addChild(sun2);
+spotModel.position.set(0, 0, 1); // puts the base at the light
+spotModel.rotation.setFromEuler(Math.PI / 2, 0, 0);
+spotModel.castShadow = false;
+spotModel.material.shading = C3D.ShadingMode.Unlit;
+spot.addChild(spotModel);
 
 const renderer = new C3D.Renderer(picture);
 renderer.collectStats = true;

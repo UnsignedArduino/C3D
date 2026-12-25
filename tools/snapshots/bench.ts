@@ -85,6 +85,30 @@ control.runInParallel(() => {
     const many = Snapshots.cubes(200, 9, null);
     Snapshots.addLights(many, 4, 4);
     Bench.run("cubes200_4lights", many, Snapshots.cam(0, 0, 9, 0, 0, 0));
+    // #if SpotLight
+    const spots = Snapshots.cubes(200, 9, Snapshots.makeSun(false));
+    for (let i = 0; i < 4; i++) {
+      const spot = Snapshots.makeSpot(i * 4 - 6, 8, 6, 0, 0, 0);
+      spot.range = 20;
+      spots.addChild(spot);
+    }
+    Bench.run("cubes200_4spots", spots, Snapshots.cam(0, 0, 9, 0, 0, 0));
+    // #endif
+    // #if SpotLightShadow
+    // a cached map, one that's redrawn every frame, and no shadow to compare with
+    for (let mode = 0; mode < 3; mode++) {
+      const w = Snapshots.spotScene();
+      const spot = Snapshots.makeSpot(0, 4, 2, 0, -1, 0);
+      spot.castShadow = mode > 0;
+      if (mode == 2) spot.shadow.update = C3D.ShadowUpdate.EveryFrame;
+      w.addChild(spot);
+      Bench.run(
+        ["spot_noshadow", "spot_shadow", "spot_redrawn"][mode],
+        w,
+        Snapshots.cam(4, 5, 6, 0, -1, 0),
+      );
+    }
+    // #endif
   }
   console.log("ALLDONE");
 });

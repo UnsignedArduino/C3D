@@ -79,6 +79,8 @@ namespace C3D {
     public castShadow: boolean = false;
     // cannot redeclare fields in STS
     // public readonly shadow: LightShadow; // always present; the map is allocated on the first frame it's needed
+    // so this is the same object as the subclass's shadow, for code that takes any light
+    public _shadow: LightShadow = null;
 
     public constructor() {
       super();
@@ -92,6 +94,26 @@ namespace C3D {
       super();
       this.type = LightType.Directional;
       this.shadow = new DirectionalLightShadow();
+      this._shadow = this.shadow;
+    }
+  }
+
+  // shines along its local -Z, aim it with lookAt. each face gets one brightness,
+  // worked out at its middle, so split large faces near one into smaller ones
+  export class SpotLight extends Light {
+    public readonly shadow: SpotLightShadow;
+    // fades linearly, down to nothing at this distance
+    public range: number = 10;
+    // from the middle of the cone to its edge, in radians
+    public angle: number = 0.6;
+    // 0 to 1, how much of the cone fades out towards its edge. 0 is a hard edge
+    public penumbra: number = 0.2;
+
+    public constructor() {
+      super();
+      this.type = LightType.Spot;
+      this.shadow = new SpotLightShadow();
+      this._shadow = this.shadow;
     }
   }
 
@@ -108,12 +130,14 @@ namespace C3D {
 
   export class LightShadow {
     public mapSize: number = 128;
+    // in halves of the distance between the light camera's near and far
     public bias: number = 0.002;
     public slopeBias: number = 1;
     public strength: number = 1;
 
     // cannot redeclare fields in STS
     // public readonly camera: Camera;
+    public _camera: Camera = null; // the same object as the subclass's camera
     public _map: number[] = [];
     // what the map was drawn with for OnChange
     public _drawnStamps: number[] = [];
@@ -130,6 +154,10 @@ namespace C3D {
     public needsUpdate: boolean = false;
 
     public constructor() {}
+
+    // moves the light's camera to where the map should be drawn from. view is the
+    // camera being rendered, with up to date matrices
+    public _updateCamera(light: Light, view: Camera): void {}
 
     public _checkAndSnapshotDrawn(casters: Model[], camera: Camera): boolean {
       let changed = false;
@@ -197,6 +225,7 @@ namespace C3D {
     public constructor() {
       super();
       this.camera = new OrthographicCamera(20, -30, 10);
+      this._camera = this.camera;
       this._center = new Vec3();
     }
 
@@ -207,7 +236,6 @@ namespace C3D {
       this.fit = ShadowFit.Fixed;
     }
 
-    // view needs up to date matrices
     public _updateCamera(light: Light, view: Camera): void {
       this.camera.worldMatrix.copy(light.worldMatrix);
       if (this.fit == ShadowFit.View) {
@@ -281,6 +309,29 @@ namespace C3D {
         l[8] * right + l[9] * up + l[10] * back,
         radius,
       );
+    }
+  }
+
+  // the map covers the light's cone, out to its range. anything outside it doesn't
+  // get shadows
+  export class SpotLightShadow extends LightShadow {
+    public readonly camera: PerspectiveCamera;
+
+    public constructor() {
+      super();
+      this.camera = new PerspectiveCamera(70, 0.1, 10);
+      this._camera = this.camera;
+    }
+
+    public _updateCamera(light: Light, view: Camera): void {
+      const spot = light as SpotLight;
+      const camera = this.camera;
+      camera.worldMatrix.copy(spot.worldMatrix);
+      camera.near = Math.min(0.1, spot.range / 100);
+      camera.far = spot.range;
+      // a flat map can't cover half the world, and stretches a lot before that
+      camera.fovY = 2 * Math.max(0.01, Math.min(1.4, spot.angle));
+      camera.updateMatrices(this.mapSize, this.mapSize);
     }
   }
 }
