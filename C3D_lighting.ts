@@ -3,8 +3,8 @@ namespace C3D {
   // whole numbers make V8 throw away optimized code (simulator-performance.md §1)
   const NUDGE = 1.1e-8;
 
-  // PROTOTYPE: fully deferred lighting. Works out how bright every pixel is once
-  // everything is drawn, then turns brightness into colour.
+  // Works out how bright every pixel is once everything is drawn, then turns
+  // brightness into colour.
   //   per model  addFaces remembers which way every face points, in world space
   //   per frame  apply starts every pixel at ambient, then each light adds its share
   //              to the pixels it reaches. a blocked light just doesn't add

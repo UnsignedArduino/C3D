@@ -93,20 +93,22 @@ order for everything not yet written. The two companion docs it references:
    `C3D_renderer.ts`, which runs one class per stage: `GeometryStage` (`C3D_geometry.ts`), `Rasterizer`
    and `GBuffer` (`C3D_raster.ts`), `Lighting` (`C3D_lighting.ts`) and `ShadowPass`
    (`C3D_shadows.ts`). Together they do transform, clipping, frustum and face culling, float z-buffer,
-   single and per-face colour, perspective-correct textures, per-face lighting, shadow map and resolve
-   passes. What's left is in api-design.md's status table and §5. The pipeline is split into one
+   single and per-face colour, perspective-correct textures, shadow maps, and deferred lighting with a
+   resolve pass. What's left is in api-design.md's status table and §5. The pipeline is split into one
    function per stage on purpose: a single function with ~128+ locals gets a dictionary-mode frame and
    runs ~20x slower (simulator-performance.md §1). Every frame goes through the G-buffer, so brightness
    effects are passes between rasterizing and `Lighting.resolve`.
 6. **Lighting (partly shipped)** — `ShadeTable`, `ShadingMode`, `Light`, `DirectionalLight`,
-   `SpotLight` and `PointLight` in `C3D_lights.ts`, with `scene.ambient` and flat
-   shading. Hard shadows from up to `renderer.maxShadowLights` lights work too,
-   resolved in screen space by the renderer, with one shadow slot and `contrib` plane per light:
+   `SpotLight` and `PointLight` in `C3D_lights.ts`, with `scene.ambient` and flat normals. Lighting is
+   fully deferred: the rasterizer only records which face each pixel shows, then `Lighting.apply` runs one
+   pass over the screen per light, which works out its share per pixel, tests the light's shadow map, and
+   adds what's left to `level`. A new kind of light is a new pass there, and the rasterizers must not
+   learn about lights. Hard shadows work for up to `renderer.maxShadowLights` lights:
    `DirectionalLightShadow`, following the view camera or with fixed bounds, `SpotLightShadow`,
-   covering the light's cone, and `PointLightShadow`, a cube map of six `ShadowMap`s. By default a shadow map is only redrawn when
-   something in it changed (`ShadowUpdate.OnChange`), so anything new that affects the map also has to be
-   compared in `ShadowMap.checkAndSnapshotDrawn`. Gouraud and fog are designed but
-   not implemented; see api-design.md §7 before adding any of them.
+   covering the light's cone, and `PointLightShadow`, a cube map of six `ShadowMap`s. By default a shadow
+   map is only redrawn when something in it changed (`ShadowUpdate.OnChange`), so anything new that
+   affects the map also has to be compared in `ShadowMap.checkAndSnapshotDrawn`. Fog is designed but not implemented, and smooth shading
+   needs a new design; see api-design.md §7 before adding either of them.
 7. **Arcade integration** — sketched, not yet implemented; see api-design.md §8.
 
 ### Conventions that matter when extending this code

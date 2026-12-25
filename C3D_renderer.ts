@@ -19,12 +19,12 @@ namespace C3D {
     // all times are in micros
     public timeElapsed = 0;
     public timeModelCollect = 0;
-    // these two are 0 on frames without a shadow light
-    public timeShadowMap = 0; // drawing the scene's depth from each light
-    public timeResolve = 0; // testing every pixel against the shadow maps
+    // drawing the scene's depth from each light, 0 on frames without a shadow light
+    public timeShadowMap = 0;
+    public timeResolve = 0; // all the lights, shadow tests included, and the final colours
     public timeModelSetupAndMats = 0;
     public timeModelMVPs = 0;
-    public timeModelShadeFaces = 0;
+    public timeModelShadeFaces = 0; // only saves the normals, see timeResolve
     public timeModelVertexTrans = 0;
     public timeModelTriangleClip = 0;
     public timeModelProjection = 0;
