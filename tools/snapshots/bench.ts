@@ -119,6 +119,34 @@ control.runInParallel(() => {
       );
     }
     // #endif
+    // #if PointLightShadow
+    // the same with a point light
+    for (let mode = 0; mode < 3; mode++) {
+      const w = Snapshots.spotScene();
+      const point = Snapshots.makePoint(0, 4, 2);
+      point.castShadow = mode > 0;
+      if (mode == 2) point.shadow.update = C3D.ShadowUpdate.EveryFrame;
+      w.addChild(point);
+      Bench.run(
+        ["point_noshadow", "point_shadow", "point_redrawn"][mode],
+        w,
+        Snapshots.cam(4, 5, 6, 0, -1, 0),
+      );
+    }
+    // in the middle of 200 casters, cached and redrawn
+    for (let mode = 0; mode < 2; mode++) {
+      const w = Snapshots.cubes(200, 9, null);
+      const point = Snapshots.makePoint(0, 0, 0);
+      point.castShadow = true;
+      if (mode == 1) point.shadow.update = C3D.ShadowUpdate.EveryFrame;
+      w.addChild(point);
+      Bench.run(
+        ["cubes200_point", "cubes200_redrawn"][mode],
+        w,
+        Snapshots.cam(0, 0, 9, 0, 0, 0),
+      );
+    }
+    // #endif
   }
   console.log("ALLDONE");
 });

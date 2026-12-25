@@ -99,13 +99,13 @@ order for everything not yet written. The two companion docs it references:
    runs ~20x slower (simulator-performance.md §1). Every frame goes through the G-buffer, so brightness
    effects are passes between rasterizing and `Lighting.resolve`.
 6. **Lighting (partly shipped)** — `ShadeTable`, `ShadingMode`, `Light`, `DirectionalLight`,
-   `SpotLight` and `PointLight` (no shadows yet) in `C3D_lights.ts`, with `scene.ambient` and flat
-   shading. Hard shadows from up to `renderer.maxShadowLights` directional and spot lights work too,
+   `SpotLight` and `PointLight` in `C3D_lights.ts`, with `scene.ambient` and flat
+   shading. Hard shadows from up to `renderer.maxShadowLights` lights work too,
    resolved in screen space by the renderer, with one shadow slot and `contrib` plane per light:
-   `DirectionalLightShadow`, following the view camera or with fixed bounds, and `SpotLightShadow`,
-   covering the light's cone. By default a shadow map is only redrawn when
+   `DirectionalLightShadow`, following the view camera or with fixed bounds, `SpotLightShadow`,
+   covering the light's cone, and `PointLightShadow`, a cube map of six `ShadowMap`s. By default a shadow map is only redrawn when
    something in it changed (`ShadowUpdate.OnChange`), so anything new that affects the map also has to be
-   compared in `LightShadow._checkAndSnapshotDrawn`. Point light shadows, Gouraud and fog are designed but
+   compared in `ShadowMap.checkAndSnapshotDrawn`. Gouraud and fog are designed but
    not implemented; see api-design.md §7 before adding any of them.
 7. **Arcade integration** — sketched, not yet implemented; see api-design.md §8.
 
