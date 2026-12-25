@@ -143,15 +143,14 @@ behindFence.position.set(3, 0, -2);
 world.addChild(behindFence);
 
 // big enough to get clipped by the near plane, bent lines here mean the
-// perspective correction is wrong. split up because each face gets one brightness,
-// so the spot light's circle wouldn't show on just two triangles
-const floorMesh = C3D.Mesh.plane(40, 40, 40, 40);
+// perspective correction is wrong.
+const floorMesh = C3D.Mesh.plane(40, 40, 1, 1);
 // repeat the texture 10 times
 for (let i = 0; i < floorMesh.uvs.length; i++) floorMesh.uvs[i] *= 10;
 const floor = new C3D.Model(
   floorMesh,
-  // new C3D.TextureMaterial(checkerTexture),
-  new C3D.SingleColorMaterial(7),
+  new C3D.TextureMaterial(checkerTexture),
+  // new C3D.SingleColorMaterial(7),
 );
 floor.position.set(0, -2, 0);
 // nothing is below it, and drawing it into the shadow maps is slow

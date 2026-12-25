@@ -1,7 +1,7 @@
 namespace C3D {
   // What the main pass knows about each pixel, all column-major (x * height + y).
-  // The rasterizer writes all four, the shadow pass lowers level, and lighting
-  // turns level and color into the final colour.
+  // The rasterizer writes depth, color and faceId. Lighting works out level from
+  // them, then turns level and color into the final colour.
   export class GBuffer {
     public readonly width: number;
     public readonly height: number;
@@ -9,9 +9,8 @@ namespace C3D {
     public readonly color: Buffer; // palette colour before shading
     // light level x 16. not a Buffer, because bright lights add up to more than 255
     public readonly level: number[] = [];
-    // each shadow light's share of level, x 16. one plane per shadow slot, so slot
-    // s of pixel j is at s * width * height + j. always at least one plane
-    public readonly contrib: number[] = [];
+    // which face is visible, an index into Lighting._faceBuf. 0 means unlit
+    public readonly faceId: number[] = [];
 
     public constructor(width: number, height: number) {
       this.width = width;
@@ -20,16 +19,11 @@ namespace C3D {
       this.depth[size - 1] = 2;
       this.color = control.createBuffer(size);
       // pushed one by one, so V8 keeps them as plain arrays of small integers
-      for (let i = 0; i < size; i++) this.level.push(0);
-      this.reserveSlots(1);
+      for (let i = 0; i < size; i++) {
+        this.level.push(0);
+        this.faceId.push(0);
+      }
       this.clear();
-    }
-
-    // makes room for this many planes in contrib. never shrinks
-    public reserveSlots(slots: number) {
-      const size = this.width * this.height * slots;
-      const contrib = this.contrib;
-      while (contrib.length < size) contrib.push(0);
     }
 
     // the others are only read where depth says something was drawn
@@ -38,8 +32,8 @@ namespace C3D {
     }
   }
 
-  // Draws a model's projected triangles into the G-buffer. It copies the levels
-  // lighting worked out for each face and doesn't know what they mean.
+  // Draws a model's projected triangles into the G-buffer. It only records which face
+  // ended up in front, and doesn't know anything about light.
   export class Rasterizer {
     private _gbuffer: GBuffer;
 
@@ -120,13 +114,9 @@ namespace C3D {
       const zBuf = this._gbuffer.depth;
       const triangleCount = geometry._triangleCount;
       const height = this._gbuffer.height;
-      const faceLevelBuf = lighting._faceLevelBuf;
-      const faceContribBuf = lighting._faceContribBuf;
+      const firstFace = lighting._firstFace;
       const baseBuf = this._gbuffer.color;
-      const levelBuf = this._gbuffer.level;
-      const contribBuf = this._gbuffer.contrib;
-      const slots = lighting._contribStride;
-      const planeSize = this._gbuffer.width * height;
+      const faceIdBuf = this._gbuffer.faceId;
       for (let i = 0; i < triangleCount; i++) {
         const n = i * TRI_INT_STRIDE;
         const start = triIntBuf[n + 1];
@@ -154,9 +144,7 @@ namespace C3D {
         } else {
           throw "Wrong rasterize call for material";
         }
-        const level = faceLevelBuf[face];
-        const firstContrib = face * slots;
-        const contrib = faceContribBuf[firstContrib];
+        const id = firstFace < 0 ? 0 : firstFace + face;
         for (let x = start; x < end; x++) {
           const longEdgeY = v0y + (x - v0x) * longEdgeDydx;
           if (x == middle) {
@@ -180,16 +168,7 @@ namespace C3D {
             if (z < zBuf[j]) {
               zBuf[j] = z;
               baseBuf[j] = singleOrFaceColor;
-              levelBuf[j] = level;
-              contribBuf[j] = contrib;
-              if (slots > 1) {
-                // zeros too, or a hidden surface's share would stay behind
-                let p = j;
-                for (let s = 1; s < slots; s++) {
-                  p += planeSize;
-                  contribBuf[p] = faceContribBuf[firstContrib + s];
-                }
-              }
+              faceIdBuf[j] = id;
               pixelsWritten++;
             }
             j++;
@@ -216,13 +195,9 @@ namespace C3D {
       const texBuf = this._matTextureBuffer;
       const texWidth = this._matTexture.width;
       const texHeight = this._matTexture.height;
-      const faceLevelBuf = lighting._faceLevelBuf;
-      const faceContribBuf = lighting._faceContribBuf;
+      const firstFace = lighting._firstFace;
       const baseBuf = this._gbuffer.color;
-      const levelBuf = this._gbuffer.level;
-      const contribBuf = this._gbuffer.contrib;
-      const slots = lighting._contribStride;
-      const planeSize = this._gbuffer.width * height;
+      const faceIdBuf = this._gbuffer.faceId;
       for (let i = 0; i < triangleCount; i++) {
         const n = i * TRI_INT_STRIDE;
         const start = triIntBuf[n + 1];
@@ -296,9 +271,7 @@ namespace C3D {
         const dvwdy = (ax * (v2vw - v0vw) - (v1vw - v0vw) * bx) / area2;
 
         const face = triIntBuf[n];
-        const level = faceLevelBuf[face];
-        const firstContrib = face * slots;
-        const contrib = faceContribBuf[firstContrib];
+        const id = firstFace < 0 ? 0 : firstFace + face;
 
         for (let x = start; x < end; x++) {
           const longEdgeY = v0y + (x - v0x) * longEdgeDydx;
@@ -333,16 +306,7 @@ namespace C3D {
               if (c != 0) {
                 zBuf[j] = z;
                 baseBuf[j] = c;
-                levelBuf[j] = level;
-                contribBuf[j] = contrib;
-                if (slots > 1) {
-                  // zeros too, or a hidden surface's share would stay behind
-                  let p = j;
-                  for (let s = 1; s < slots; s++) {
-                    p += planeSize;
-                    contribBuf[p] = faceContribBuf[firstContrib + s];
-                  }
-                }
+                faceIdBuf[j] = id;
                 pixelsWritten++;
               }
             }

@@ -63,8 +63,7 @@ namespace C3D {
   export enum ShadingMode {
     Unlit,
     Flat,
-    Gouraud,
-    // Phong is not planned
+    // Smooth is planned, see docs/api-design.md §7
   }
 
   export enum LightType {
@@ -98,8 +97,7 @@ namespace C3D {
     }
   }
 
-  // shines along its local -Z, aim it with lookAt. each face gets one brightness,
-  // worked out at its middle, so split large faces near one into smaller ones
+  // shines along its local -Z, aim it with lookAt
   export class SpotLight extends Light {
     public readonly shadow: SpotLightShadow;
     // fades linearly, down to nothing at this distance
@@ -117,9 +115,8 @@ namespace C3D {
     }
   }
 
-  // shines the same in every direction, so only its position matters. like a spot
-  // light, each face gets one brightness. a model around the light, like a bulb, needs
-  // castShadow = false or it blocks all of it
+  // shines the same in every direction, so only its position matters. a model around
+  // the light, like a bulb, needs castShadow = false or it blocks all of it
   export class PointLight extends Light {
     public readonly shadow: PointLightShadow;
     // fades linearly, down to nothing at this distance
@@ -383,7 +380,7 @@ namespace C3D {
       super();
       this.mapSize = 64; // six of these are 1.5 times the texels of a 128 map
       // the way each camera's right and up point. upright, except for the two that
-      // look straight up and down. ShadowPass._applyPoint has to match
+      // look straight up and down. Lighting._addPoint has to match
       this._addSide(0, 0, 1, 0, 1, 0);
       this._addSide(0, 0, -1, 0, 1, 0);
       this._addSide(1, 0, 0, 0, 0, 1);

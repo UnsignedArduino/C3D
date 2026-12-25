@@ -19,12 +19,12 @@ namespace C3D {
     // all times are in micros
     public timeElapsed = 0;
     public timeModelCollect = 0;
-    // these two are 0 on frames without a shadow light
-    public timeShadowMap = 0; // drawing the scene's depth from each light
-    public timeResolve = 0; // testing every pixel against the shadow maps
+    // drawing the scene's depth from each light, 0 on frames without a shadow light
+    public timeShadowMap = 0;
+    public timeResolve = 0; // all the lights, shadow tests included, and the final colours
     public timeModelSetupAndMats = 0;
     public timeModelMVPs = 0;
-    public timeModelShadeFaces = 0;
+    public timeModelShadeFaces = 0; // only saves the normals, see timeResolve
     public timeModelVertexTrans = 0;
     public timeModelTriangleClip = 0;
     public timeModelProjection = 0;
@@ -100,8 +100,8 @@ namespace C3D {
   // results on through its buffers:
   //
   //   per frame  Lighting.begin, ShadowPass.renderMaps
-  //   per model  Lighting.shadeFaces, GeometryStage, Rasterizer -> GBuffer
-  //   per frame  ShadowPass.apply, Lighting.resolve -> _frameBuf -> target
+  //   per model  Lighting.addFaces, GeometryStage, Rasterizer -> GBuffer
+  //   per frame  Lighting.apply, Lighting.resolve -> _frameBuf -> target
   export class Renderer {
     private _target: Image;
     private _frameBuf: Buffer;
@@ -250,8 +250,7 @@ namespace C3D {
         camera,
       );
       const shadowsOn = shadowLights.length > 0 && !wireframe;
-      if (shadowsOn) this._gbuffer.reserveSlots(shadowLights.length);
-      lighting.begin(lights, shadowLights);
+      lighting.begin();
       if (timed) timer.lap(Lap.ModelCollect);
 
       if (shadowsOn) {
@@ -276,7 +275,7 @@ namespace C3D {
         if (timed) timer.lap(Lap.MVPs);
 
         // wireframe draws unshaded colours
-        if (!wireframe) lighting.shadeFaces(model, scene.ambient);
+        if (!wireframe) lighting.addFaces(model);
         if (timed) timer.lap(Lap.ShadeFaces);
 
         geometry.transform();
@@ -298,17 +297,24 @@ namespace C3D {
       while (models.length > 0) {
         models.pop();
       }
-      while (lights.length > 0) {
-        lights.pop();
-      }
       if (timed) timer.lap(Lap.Other);
 
       //// screen passes
       if (!wireframe) {
-        if (shadowsOn) shadows.apply(camera, this._gbuffer);
+        lighting.apply(
+          lights,
+          shadowLights,
+          scene.ambient,
+          camera,
+          this._gbuffer,
+        );
         lighting.resolve(this._gbuffer, this._frameBuf);
         if (timed) timer.lap(Lap.Resolve);
         target.setRows(0, this._frameBuf);
+      }
+
+      while (lights.length > 0) {
+        lights.pop();
       }
 
       if (timed) {
