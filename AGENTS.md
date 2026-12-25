@@ -7,8 +7,8 @@ This file provides guidance to AI coding agents when working with code in this r
 C3D is a MakeCode Arcade extension: a general-purpose 3D engine (namespace `C3D`) targeting the pxt
 Arcade simulator's 160×120, 16-colour screen. Engine source lives in `C3D_*.ts` files at the root of
 the repo, not in a `src/` split. Whenever a `C3D_*.ts` file is created, renamed, or deleted, update
-`pxt.json`'s `files` list to match. `main.ts` is the current testing/coding scratch area (will switch
-to using `test.ts` properly once the extension is closer to prod-ready — see `test.ts`'s role below).
+`pxt.json`'s `files` list to match. `test.ts` is the current manual testing/coding scratch area (see its
+role below). `main.ts` is empty; don't put test code there.
 It's built and edited primarily through the MakeCode web editor (import via
 `https://github.com/unsignedarduino/C3D`), with `mkc` CLI as the local alternative.
 [docs/old_main.ts](docs/old_main.ts) is the old renderer code that this engine's design was built
@@ -55,8 +55,8 @@ node tools/count_frame_properties.js                            # after a build,
 
 Results go to `built/snapshots/`. `tools/` isn't in `pxt.json`, so it never ships with the extension.
 
-`test.ts` is where local-only test/benchmark code goes — per `pxt.json`'s `testFiles`, it never ships
-with the extension. `tsconfig.json` targets ES5 with `noImplicitAny` on but
+`test.ts` is where local-only manual test, demo and benchmark code goes — per `pxt.json`'s `testFiles`, it
+never ships with the extension. `tsconfig.json` targets ES5 with `noImplicitAny` on but
 `strictNullChecks`/`strictPropertyInitialization` off; output goes to `built/` (gitignored except
 what's checked in).
 
