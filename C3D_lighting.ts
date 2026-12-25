@@ -83,6 +83,12 @@ namespace C3D {
           this._addSpotLight(lights[i] as SpotLight, slot, strength);
           continue;
         }
+        if (lights[i].type == LightType.Point) {
+          // the cosine is at least -1, so every direction is well inside this cone
+          const range = (lights[i] as PointLight).range;
+          this._addLocalLight(lights[i], range, 0, 0, 1, -3, 1, slot, strength);
+          continue;
+        }
         this._lightSlotBuf[count] = slot;
         const e = lights[i].worldMatrix.e;
         const x = e[8];
@@ -102,8 +108,6 @@ namespace C3D {
     }
 
     private _addSpotLight(light: SpotLight, slot: number, strength: number) {
-      if (light.range <= 0) return;
-      const buf = this._localLightBuf;
       const e = light.worldMatrix.e;
       const x = e[8];
       const y = e[9];
@@ -114,21 +118,49 @@ namespace C3D {
       const penumbra = Math.max(0, Math.min(1, light.penumbra));
       const outer = Math.cos(angle);
       const inner = Math.cos(angle * (1 - penumbra));
+      this._addLocalLight(
+        light,
+        light.range,
+        x * inv,
+        y * inv,
+        z * inv,
+        outer,
+        inner > outer ? 1 / (inner - outer) : 1e10, // hard edge
+        slot,
+        strength,
+      );
+    }
+
+    // x, y, z is the direction towards the light. see LOCAL_LIGHT_STRIDE for the rest
+    private _addLocalLight(
+      light: Light,
+      range: number,
+      x: number,
+      y: number,
+      z: number,
+      outer: number,
+      invFade: number,
+      slot: number,
+      strength: number,
+    ) {
+      if (range <= 0) return;
+      const buf = this._localLightBuf;
+      const e = light.worldMatrix.e;
       const o = this._localLightCount * LOCAL_LIGHT_STRIDE;
       buf[o] = e[12];
       buf[o + 1] = e[13];
       buf[o + 2] = e[14];
-      buf[o + 3] = x * inv;
-      buf[o + 4] = y * inv;
-      buf[o + 5] = z * inv;
+      buf[o + 3] = x;
+      buf[o + 4] = y;
+      buf[o + 5] = z;
       buf[o + 6] = light.intensity;
-      buf[o + 7] = light.range;
+      buf[o + 7] = range;
       buf[o + 8] = outer;
-      buf[o + 9] = inner > outer ? 1 / (inner - outer) : 1e10; // hard edge
+      buf[o + 9] = invFade;
       buf[o + 10] = strength;
-      buf[o + 11] = buf[o + 3];
-      buf[o + 12] = buf[o + 4];
-      buf[o + 13] = buf[o + 5];
+      buf[o + 11] = x;
+      buf[o + 12] = y;
+      buf[o + 13] = z;
       this._localLightSlotBuf[this._localLightCount] = slot;
       if (slot >= 0) this._localSlotCount++;
       this._localLightCount++;

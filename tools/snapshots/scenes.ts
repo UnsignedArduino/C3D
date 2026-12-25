@@ -397,6 +397,78 @@ namespace Snapshots {
   }
   // #endif
 
+  // #if PointLight
+  export function makePoint(x: number, y: number, z: number): C3D.PointLight {
+    const point = new C3D.PointLight();
+    point.position.set(x, y, z);
+    return point;
+  }
+
+  export function runPoints(view: C3D.Camera) {
+    // low, between the box and the ball, so they're lit on the sides facing it
+    const low = spotScene();
+    low.addChild(makePoint(0, 0.5, 0.5));
+    shoot("point_floor", low, view);
+
+    // balls on all six sides of the light, for the directions a cone would miss
+    const around = new C3D.Scene();
+    around.background = 15;
+    around.ambient = 0.1;
+    for (let i = 0; i < 6; i++) {
+      const ball = new C3D.Model(
+        C3D.Mesh.sphere(0.8, 12, 8),
+        new C3D.SingleColorMaterial(i + 2),
+      );
+      const d = i & 1 ? 2 : -2;
+      ball.position.set(i < 2 ? d : 0, i >> 1 == 1 ? d : 0, i > 3 ? d : 0);
+      around.addChild(ball);
+    }
+    around.addChild(makePoint(0, 0, 0));
+    shoot("point_around", around, view);
+
+    // mirrored, unevenly scaled and unlit models. a cone that goes all the way
+    // around is the same as a point light, so the two images have to match
+    for (let i = 0; i < 2; i++) {
+      const odd = oddScene(null);
+      if (i == 0) {
+        const point = makePoint(1, 2, 2);
+        point.range = 15;
+        odd.addChild(point);
+      } else {
+        const spot = makeSpot(1, 2, 2, 0, 0, 0);
+        spot.range = 15;
+        spot.angle = Math.PI;
+        spot.penumbra = 0;
+        odd.addChild(spot);
+      }
+      shoot(i ? "point_odd_as_spot" : "point_odd", odd, view);
+    }
+
+    // with a spot light and a sun that both have shadows. castShadow on the point
+    // light does nothing yet
+    const mixed = spotScene();
+    const sun = makeSun(true);
+    sun.intensity = 0.4;
+    mixed.addChild(sun);
+    const spot = makeSpot(3, 3, 2, 1, -1, 0);
+    spot.castShadow = true;
+    mixed.addChild(spot);
+    const lamp = makePoint(-3, 1, 1);
+    lamp.range = 6;
+    lamp.castShadow = true;
+    mixed.addChild(lamp);
+    shoot("point_mixed", mixed, view);
+
+    // out of reach or without a range, so this has to match main_high_sun
+    const far = mainScene(makeSun(false));
+    far.addChild(makePoint(0, 60, 0));
+    const none = makePoint(0, 2, 0);
+    none.range = 0;
+    far.addChild(none);
+    shoot("point_out_of_range", far, view);
+  }
+  // #endif
+
   export function runAll() {
     const front = cam(0, 0, 5, 0, 0, 0);
     const high = cam(4, 5, 6, 0, -1, 0);
@@ -489,6 +561,9 @@ namespace Snapshots {
     // #endif
     // #if SpotLightShadow
     runSpotShadows(high);
+    // #endif
+    // #if PointLight
+    runPoints(high);
     // #endif
 
     // back to unshadowed after shadowed and wireframe frames

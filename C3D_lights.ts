@@ -117,6 +117,18 @@ namespace C3D {
     }
   }
 
+  // shines the same in every direction, so only its position matters. like a spot
+  // light, each face gets one brightness. castShadow does nothing yet
+  export class PointLight extends Light {
+    // fades linearly, down to nothing at this distance
+    public range: number = 10;
+
+    public constructor() {
+      super();
+      this.type = LightType.Point;
+    }
+  }
+
   export enum ShadowUpdate {
     EveryFrame,
     OnChange,

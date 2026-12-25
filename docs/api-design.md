@@ -21,7 +21,7 @@ up:
 | Cameras: `Camera`, `PerspectiveCamera`, `OrthographicCamera`, `Frustum` | `C3D_camera.ts` | Done |
 | Geometry and materials: `Mesh`, `Material`, `CullMode`, `SingleColorMaterial`, `FaceColorMaterial`, `TextureMaterial`, `Model` | `C3D_model.ts` | Core done, including `Mesh.box`, `plane`, `sphere`, `cylinder` and `cone`. `fromHeightmap` and `fromOBJ` not yet |
 | Scene, renderer: `Scene`, `Renderer`, `RendererStats` | `C3D_renderer.ts`, with stages in `C3D_geometry.ts`, `C3D_raster.ts` and `C3D_lighting.ts` (§5) | Core done: transform, near/far/side clipping, per-model frustum culling, back/front-face culling, float z-buffer, single and per-face colour, perspective-correct textures, flat shading, shadow map and resolve passes, background image, wireframe, opt-in stats. Scene traversal and the clipper reuse their scratch arrays |
-| Lighting: `ShadeTable`, `ShadingMode`, `Light`, `DirectionalLight`, `SpotLight`, `LightShadow`, `DirectionalLightShadow`, `SpotLightShadow`, `ShadowUpdate`, `ShadowFit` | `C3D_lights.ts` | Ambient, directional and spot lights and `Flat` shading done. `PointLight` and Gouraud not yet |
+| Lighting: `ShadeTable`, `ShadingMode`, `Light`, `DirectionalLight`, `SpotLight`, `PointLight`, `LightShadow`, `DirectionalLightShadow`, `SpotLightShadow`, `ShadowUpdate`, `ShadowFit` | `C3D_lights.ts` | Ambient, directional, spot and point lights and `Flat` shading done. Gouraud not yet |
 | Shadows | `C3D_lights.ts`, `C3D_shadows.ts` | Hard shadows from several directional and spot lights at once (`maxShadowLights`), redrawn only when something changed (`ShadowUpdate`). Directional ones follow the view camera or stay fixed in place (`ShadowFit`). Point shadows and `PCF2x2` not yet |
 | Fog | — | Designed (§7), not started |
 | Raycasting | — | Not started |
@@ -659,7 +659,7 @@ new Model(Mesh.box(), new TextureMaterial(crateImg))     // a texture
 ## 7. Lighting, shadows and fog (flat directional lighting and basic shadows done)
 
 Built so far: `ShadeTable`, `scene.ambient`, `DirectionalLight`, and the `Unlit` and `Flat` shading
-modes, spot lights, plus hard shadows from directional and spot lights. Point lights, Gouraud, the rest of
+modes, spot and point lights, plus hard shadows from directional and spot lights. Gouraud, the rest of
 shadows and fog are still designs.
 
 Everything in this section computes one thing: a brightness **level** for each face, vertex or
@@ -766,7 +766,7 @@ class SpotLight extends Light {           // shines along its local -Z
 }
 class PointLight extends Light {
     range: number = 10        // linear falloff to zero at range
-    readonly shadow: PointLightShadow
+    readonly shadow: PointLightShadow   // not yet, so castShadow does nothing on a point light
 }
 ```
 
@@ -786,8 +786,8 @@ How lighting runs:
 - **Lights with a position have their own array and pass.** `_localLightBuf` has `LOCAL_LIGHT_STRIDE` =
   14 numbers per light: position, direction, intensity, range, the cone's outer cosine, the inverse
   width of its penumbra, shadow strength, and the direction again for shadows. `_shadeLocal` adds them up per face before the directional loop, which starts
-  from that sum, so scenes without such lights pay nothing. Point lights can use the same pass with a
-  cone that covers everything.
+  from that sum, so scenes without such lights pay nothing. Point lights use the same pass with a
+  cone that covers everything, so the loop has no branch on the light's type.
 - **Light in model space.** For each model, `shadeFaces` rotates each light direction into the
   model's local frame once. Lighting a face is then one dot product against the mesh's precomputed
   face normal. No matrix inverse is needed:
@@ -803,12 +803,13 @@ How lighting runs:
     $G = M^T M$, worked out once per model. That is exact for any scale, mirroring and shear included.
 - **One level per source face.** `shadeFaces` runs before clipping and stores the level × 16 in
   `_faceLevelBuf`. The rasterizers look it up by source face, so every piece of a clipped triangle
-  gets the same shade. Wireframe skips this stage. Spot lights are measured at the middle of the face,
-  so a floor under one needs to be split up (`Mesh.plane`'s `segsX` and `segsZ`) for the cone to show.
+  gets the same shade. Wireframe skips this stage. Spot and point lights are measured at the
+  middle of the face, so a floor under one needs to be split up (`Mesh.plane`'s `segsX` and `segsZ`) for
+  the light's circle to show.
 - **Cost.** Ambient is free. A directional light is one dot product per face (Flat) or per vertex
-  (Gouraud). A point light costs about 4–5× a directional one (subtract, length, divide). A spot
-  light is a point light plus one more dot product for the cone, with a linear fade between
-  `cos(angle)` and `cos(angle · (1 − penumbra))`.
+  (Gouraud). A spot or point light costs about 4–5× a directional one (subtract, length, divide,
+  and one more dot product for the cone). The cone fades linearly between `cos(angle)` and
+  `cos(angle · (1 − penumbra))`. Point lights don't need it, but sharing the loop is simpler.
 - **Culling.** A point or spot light only affects models whose bounding sphere touches its range
   sphere. That test is the whole light-culling scheme: there's no per-model ranking and no cap on
   unshadowed lights.
@@ -825,6 +826,14 @@ field on `Scene`).
 `renderer.shadows` turns all of it off, and `renderer.drawShadowMap` shows a light's map.
 
 **Not yet:** `PCF2x2`, and point shadows.
+
+**Before point shadows work,** two things that spot shadows rely on have to change:
+
+- The slope code in `_shadeLocal` uses the angle between the face's normal and the light's one axis. A
+  cube has a different axis per side, and one face can cover several sides.
+- The depth-only loop interpolates depth linearly across a triangle. That is right for NDC depth, but
+  not for the view depth that Behaviour below says a point light stores. Either keep NDC depth in the
+  map and convert the pixel's largest component to it, or interpolate something else.
 
 #### Where the test runs
 
@@ -1219,7 +1228,8 @@ labels. Design this layer before the core API settles.
 7. **Done.** Several shadow lights at once: one `contrib` plane and one map per light, and
    `maxShadowLights` (§7). Tested with directional lights.
 8. **Done.** `SpotLight` and its shadow, which needs a single perspective map.
-9. `PointLight` and its cube-map shadow. Then decide on per-pixel falloff (§7, Open questions).
+9. `PointLight` and its cube-map shadow. **The light is done,** the shadow isn't (§7, Shadows). Then
+   decide on per-pixel falloff (§7, Open questions).
 10. `PCF2x2`, and the ordered dithering that smooths its edges.
 11. Gouraud shading, with its per-slot $C_i$ interpolants and the dithering from step 10.
 12. Fog.

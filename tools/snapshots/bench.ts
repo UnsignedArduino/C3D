@@ -94,6 +94,16 @@ control.runInParallel(() => {
     }
     Bench.run("cubes200_4spots", spots, Snapshots.cam(0, 0, 9, 0, 0, 0));
     // #endif
+    // #if PointLight
+    // in the same places as the spot lights
+    const points = Snapshots.cubes(200, 9, Snapshots.makeSun(false));
+    for (let i = 0; i < 4; i++) {
+      const point = Snapshots.makePoint(i * 4 - 6, 8, 6);
+      point.range = 20;
+      points.addChild(point);
+    }
+    Bench.run("cubes200_4points", points, Snapshots.cam(0, 0, 9, 0, 0, 0));
+    // #endif
     // #if SpotLightShadow
     // a cached map, one that's redrawn every frame, and no shadow to compare with
     for (let mode = 0; mode < 3; mode++) {
