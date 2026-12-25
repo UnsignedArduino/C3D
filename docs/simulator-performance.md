@@ -133,6 +133,8 @@ r0 = s.retval;
    - Lights, models and face centres at whole coordinates, and lengths of exactly 1, in the spot light
      pass. Shading ~1300 faces went from about 4.4 to 1.6 ms. Fix: offsets on its inputs
      (`NUDGE_LIGHT`, `NUDGE_FACE` and `NEARLY_1` in `C3D_lighting.ts`).
+   - The per-vertex offset itself. `i * NUDGE_Z_STEP` is exactly 0 for the first vertex of every model.
+     Fix: `(i + 1) * NUDGE_Z_STEP`. See the measurements below.
 
    Moving camera, all three versions running side by side, 20 s per round, after warm-up:
 
@@ -144,6 +146,30 @@ r0 = s.retval;
 
    **Repeat these measurements and run the versions side by side.** Even the unfixed code sometimes
    gets a clean run, and the constant offset looked like a complete fix in its first two.
+
+   **It can also cost a steady amount instead of stutter.** The `i * NUDGE_Z_STEP` above made V8 throw
+   away `project()` about once a frame, so it mostly ran slow code. Spot light scene (24x24 segment
+   floor, box, sphere) in headless Chromium, 8 fresh browsers per version, taking turns. Median of the
+   runs' mean times, with the lowest and highest run in brackets:
+
+   | | `project()` | whole frame |
+   |---|---|---|
+   | no shadow, `i * step` | 0.60 ms (0.11–0.72) | 3.84 ms (3.10–4.29) |
+   | no shadow, `(i + 1) * step` | 0.12 ms (0.11–0.13) | 3.24 ms (3.04–3.48) |
+   | spot shadow, `i * step` | 0.62 ms (0.11–0.68) | 4.80 ms (3.98–5.03) |
+   | spot shadow, `(i + 1) * step` | 0.12 ms (0.11–0.13) | 4.06 ms (3.86–4.32) |
+
+   The 0.11 ms lows of the old code are one lucky run out of the 8. In a deopt log, 1200 frames went from
+   about 1400 deopts in `project()` to 2. Scenes with many models gain the most, since each one has a first
+   vertex: 200 cubes with an unshadowed sun went from about 10.5 to 7.7 ms per frame (3 runs each). Scenes
+   with a handful of small models didn't change measurably.
+
+   **Fixing one zero can move the deopts to another one.** The x and y steps are still 0 for the first
+   vertex, and `u * invW` is 0 on untextured models, but neither causes deopts as the code is now. Other
+   versions that looked just as good did: making only z a running sum moved them to the x step (~1400),
+   and using `i + 1` or running sums for all three steps moved them to `u * invW` (~320–370). It probably
+   depends on which `tmp_N` slots the compiler reuses for what, but that wasn't confirmed. So check a
+   deopt log after any change to a hot loop, even one that only removes a zero.
 
    **To diagnose stutter,** record a DevTools performance trace and check whether the slow frames
    contain GC. For deopts, start Chrome with
