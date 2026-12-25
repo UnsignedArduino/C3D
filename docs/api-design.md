@@ -741,8 +741,8 @@ Shadows add to these costs only when a shadow-casting light is active (see Shado
   computing a dot product for every light at every pixel. That costs several times what Gouraud does.
   With only a few colours per ramp, Phong's smoother diffuse shading is barely visible. Its real
   payoff is specular highlights, and those would also need ramps that go brighter than the base
-  colour. Revisit only if highlights are wanted. (Per-pixel point-light *falloff* is a cheaper,
-  separate idea; see Open questions.)
+  colour. Revisit only if highlights are wanted. Per-pixel falloff for spot and point
+  lights is cheaper, but isn't planned either (see Lights).
 
 ### Lights
 
@@ -807,6 +807,12 @@ How lighting runs:
   gets the same shade. Wireframe skips this stage. Spot and point lights are measured at the
   middle of the face, so a floor under one needs to be split up (`Mesh.plane`'s `segsX` and `segsZ`) for
   the light's circle to show.
+- **Per-pixel falloff is not planned.** The shadow resolve already rebuilds pixel positions, so
+  distance alone would be cheap, but the angle to the light also needs a normal per pixel. That is one
+  more G-buffer value for every span loop to write, plus lighting work per pixel for each light.
+  Splitting up large faces near a light costs nothing per pixel, and Gouraud will blend the levels
+  between the vertices. It won't replace splitting: a light in the middle of a large face is still
+  missed if every vertex is out of its range.
 - **Cost.** Ambient is free. A directional light is one dot product per face (Flat) or per vertex
   (Gouraud). A spot or point light costs about 4–5× a directional one (subtract, length, divide,
   and one more dot product for the cone). The cone fades linearly between `cos(angle)` and
@@ -1131,10 +1137,6 @@ stage is running at the time. That can look like a slower `resolve` in `cubes200
 - **Billboards** (§8): cast as a light-facing quad, as a blob shadow, or not at all?
 - **Gouraud with shadows** interpolates one $C_i$ per slot in the span loop. That's fine at one or
   two slots; count the frame properties at four.
-- **Per-pixel point and spot falloff.** The resolve already rebuilds each pixel's position, so
-  per-pixel distance falloff is cheap. That fixes the low-poly problem of a torch lighting an entire
-  large wall evenly. It needs a normal per pixel (a face-ID or encoded-normal byte in the G-buffer),
-  so it's a follow-up, not part of the first version.
 
 ### Fog
 
@@ -1252,8 +1254,8 @@ labels. Design this layer before the core API settles.
 7. **Done.** Several shadow lights at once: one `contrib` plane and one map per light, and
    `maxShadowLights` (§7). Tested with directional lights.
 8. **Done.** `SpotLight` and its shadow, which needs a single perspective map.
-9. **Done.** `PointLight` and its cube-map shadow. Per-pixel falloff is still undecided (§7, Open
-   questions). Until then, split up large faces near a light.
+9. **Done.** `PointLight` and its cube-map shadow. Per-pixel falloff is not planned (§7,
+   Lights), so split up large faces near a light.
 10. `PCF2x2`, and the ordered dithering that smooths its edges.
 11. Gouraud shading, with its per-slot $C_i$ interpolants and the dithering from step 10.
 12. Fog.
@@ -1261,11 +1263,10 @@ labels. Design this layer before the core API settles.
 14. Blocks façade.
 
 Shadows came straight after directional lighting because the G-buffer changes what every span loop
-writes. Gouraud comes after the other light types and their shadows for the same reason: per-pixel
-falloff could add a normal to the G-buffer, and several shadow lights add a $C_i$ per slot. Waiting
-means the Gouraud loop, and the per-vertex lighting behind it, get written once with every light type in
-place. Until then, spot and point lights give each face a single level, so large faces near one look
-evenly lit.
+writes. Gouraud comes after the other light types and their shadows for the same reason: several shadow
+lights add a $C_i$ per slot. Waiting means the Gouraud loop, and the per-vertex lighting behind it, get
+written once with every light type in place. Until then, spot and point lights give each face a single
+level, so large faces near one look evenly lit.
 
 Several shadow lights come before spot and point lights because their shadows need the slots too. The
 rest is flexible: fog doesn't depend on the other steps.
