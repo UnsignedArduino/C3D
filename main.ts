@@ -236,6 +236,19 @@ spotModel.castShadow = false;
 spotModel.material.shading = C3D.ShadingMode.Unlit;
 spot.addChild(spotModel);
 
+// a point light low over the floor in front of the cube, shining in every direction
+const point = new C3D.PointLight();
+point.position.set(-1.5, -1, 1.5);
+world.addChild(point);
+// a child of the light, so it follows it
+const pointModel = new C3D.Model(
+  C3D.Mesh.sphere(0.1, 8, 6),
+  new C3D.SingleColorMaterial(5),
+);
+pointModel.castShadow = false;
+pointModel.material.shading = C3D.ShadingMode.Unlit;
+point.addChild(pointModel);
+
 const renderer = new C3D.Renderer(picture);
 renderer.collectStats = true;
 
