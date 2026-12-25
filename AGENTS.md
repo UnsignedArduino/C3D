@@ -107,8 +107,9 @@ order for everything not yet written. The two companion docs it references:
    `DirectionalLightShadow`, following the view camera or with fixed bounds, `SpotLightShadow`,
    covering the light's cone, and `PointLightShadow`, a cube map of six `ShadowMap`s. By default a shadow
    map is only redrawn when something in it changed (`ShadowUpdate.OnChange`), so anything new that
-   affects the map also has to be compared in `ShadowMap.checkAndSnapshotDrawn`. Fog is designed but not implemented, and smooth shading
-   needs a new design; see api-design.md §7 before adding either of them.
+   affects the map also has to be compared in `ShadowMap.checkAndSnapshotDrawn`. Smooth shading,
+   specular highlights, softer shadows and fog are designed but not implemented; see api-design.md §7
+   before adding any of them.
 7. **Arcade integration** — sketched, not yet implemented; see api-design.md §8.
 
 ### Conventions that matter when extending this code

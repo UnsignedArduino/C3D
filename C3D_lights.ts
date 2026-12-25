@@ -63,8 +63,7 @@ namespace C3D {
   export enum ShadingMode {
     Unlit,
     Flat,
-    Gouraud,
-    // Phong is not planned
+    // Smooth is planned, see docs/api-design.md §7
   }
 
   export enum LightType {

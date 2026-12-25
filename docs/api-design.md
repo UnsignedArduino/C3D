@@ -21,7 +21,7 @@ up:
 | Cameras: `Camera`, `PerspectiveCamera`, `OrthographicCamera`, `Frustum` | `C3D_camera.ts` | Done |
 | Geometry and materials: `Mesh`, `Material`, `CullMode`, `SingleColorMaterial`, `FaceColorMaterial`, `TextureMaterial`, `Model` | `C3D_model.ts` | Core done, including `Mesh.box`, `plane`, `sphere`, `cylinder` and `cone`. `fromHeightmap` and `fromOBJ` not yet |
 | Scene, renderer: `Scene`, `Renderer`, `RendererStats` | `C3D_renderer.ts`, with stages in `C3D_geometry.ts`, `C3D_raster.ts` and `C3D_lighting.ts` (§5) | Core done: transform, near/far/side clipping, per-model frustum culling, back/front-face culling, float z-buffer, single and per-face colour, perspective-correct textures, deferred lighting, shadow maps, background image, wireframe, opt-in stats. Scene traversal and the clipper reuse their scratch arrays |
-| Lighting: `ShadeTable`, `ShadingMode`, `Light`, `DirectionalLight`, `SpotLight`, `PointLight`, `LightShadow`, `DirectionalLightShadow`, `SpotLightShadow`, `PointLightShadow`, `ShadowUpdate`, `ShadowFit`, `CubeSide` | `C3D_lights.ts`, `C3D_lighting.ts` | Ambient, directional, spot and point lights done, worked out per pixel after everything is drawn (§7). Faces are flat; smooth shading not yet |
+| Lighting: `ShadeTable`, `ShadingMode`, `Light`, `DirectionalLight`, `SpotLight`, `PointLight`, `LightShadow`, `DirectionalLightShadow`, `SpotLightShadow`, `PointLightShadow`, `ShadowUpdate`, `ShadowFit`, `CubeSide` | `C3D_lights.ts`, `C3D_lighting.ts` | Ambient, directional, spot and point lights done, worked out per pixel after everything is drawn (§7). Faces are flat; smooth shading and highlights are designed (§7), not started |
 | Shadows | `C3D_lights.ts`, `C3D_shadows.ts`, `C3D_lighting.ts` | Hard shadows from several directional, spot and point lights at once (`maxShadowLights`), redrawn only when something changed (`ShadowUpdate`). Directional ones follow the view camera or stay fixed in place (`ShadowFit`), point ones use a cube map. `PCF2x2` not yet |
 | Fog | — | Designed (§7), not started |
 | Raycasting | — | Not started |
@@ -658,8 +658,8 @@ new Model(Mesh.box(), new TextureMaterial(crateImg))     // a texture
 ## 7. Lighting, shadows and fog (flat shading and hard shadows done)
 
 Built so far: `ShadeTable`, `scene.ambient`, directional, spot and point lights, the `Unlit` and `Flat`
-shading modes, and hard shadows from all three kinds of light. Smooth shading, softer shadows and fog
-are still designs.
+shading modes, and hard shadows from all three kinds of light. Smooth shading, specular
+highlights, softer shadows and fog are still designs.
 
 Everything in this section computes one thing: a brightness **level** for each pixel. The level selects
 a row of the shade table, and that row turns the surface's palette colour into the colour that gets
@@ -757,26 +757,64 @@ class Material {
     // ...the §6 fields
     shading: ShadingMode = ShadingMode.Flat
 }
-enum ShadingMode { Unlit, Flat, Gouraud }
+enum ShadingMode { Unlit, Flat }   // Smooth is planned
 ```
 
 | Mode | What the lights see |
 |---|---|
 | `Unlit` | Nothing. Its pixels get face ID 0, every light skips them, and the colour is drawn as stored |
 | `Flat` | One normal for the whole face. Distance, cone and shadows are still per pixel |
-| `Gouraud` | Not built, currently the same as `Flat` |
+| `Smooth` | Planned: a normal per pixel, blended from the triangle's corners |
 
 - **`Unlit` is still useful once lights exist**, for skies, glowing objects and anything that
   should ignore lighting. Unlit surfaces are never shadowed.
-- **Smooth shading needs a new design.** Gouraud shading lights the vertices and blends the levels
-  across the triangle, which is forward lighting and has no place in this pipeline. The deferred version
-  blends the vertex normals instead and stores one per pixel (Phong shading). Every light's pass would
-  then work as it is, just with a normal from the G-buffer instead of `_faceBuf`. The open part is the
-  cost: three more interpolants in the span loops, a normal to store, and making it length 1 again.
-- **Smooth shading will band hard** when a ramp has only three or four colours. The classic fix is
-  ordered dithering: add a 4×4 Bayer offset to the level before the lookup, for one more table read per
-  pixel. `PCF2x2` shadow edges need the same dither, so it gets built with those first (§11).
-- **Specular highlights are not planned.** They would need ramps that go brighter than the base colour.
+- **There's no Gouraud shading.** It lights the vertices and blends the levels across the triangle, which
+  is forward lighting. The enum had a `Gouraud` that was never built and drew the same as `Flat`, so it
+  was removed.
+
+### Smooth shading (planned)
+
+`ShadingMode.Smooth` is Phong shading: blend the vertex *normals* across the triangle, and light each
+pixel with the result. It's called `Smooth` because "Phong" also names a kind of highlight (below).
+
+The blending doesn't need the rasterizers. Across a flat triangle, the blended normal is a linear
+function of the position on it, and every pixel's position can already be rebuilt from its depth. So it's
+one more screen pass, before the lights:
+
+```
+for each pixel on a smooth face:
+    position = rebuilt from the pixel's depth
+    normal   = G * position + c, made length 1 again
+```
+
+- **$G$ (3×3) and $c$ (3 numbers) are per face,** worked out in `addFaces` from the corners' world
+  positions and normals. The rasterizers and the clipper don't change, and there's nothing to correct for
+  perspective, because the blending happens in world space.
+- **The lights read a normal per pixel** instead of one from `_faceBuf`, and otherwise stay as they are.
+- **Shadow bias keeps using the face's own normal.** The shadow map contains the flat triangles, so the
+  smooth normal would give the wrong slope. Faces turned away from the light can still get some light from
+  their smooth normal, and then shadow themselves with a jagged edge. Check for that where the light fades
+  out.
+- **It will band** when a ramp has only a few colours: curved bands instead of facets. The classic fix is
+  ordered dithering: add a 4×4 Bayer offset to the level in `resolve`, for one more table read per pixel.
+  `PCF2x2` shadow edges need the same dither.
+- **Open:** what it costs per frame, and what a `Smooth` material does on a mesh whose `vertexNormals`
+  haven't been computed. Throwing, like a `TextureMaterial` without `uvs`, would be consistent.
+
+### Specular highlights (planned)
+
+The shiny spot where a surface reflects a light toward the camera (Phong reflection). A real one gets
+gradually brighter than the surface, which the shade table can't do, because every ramp ends in the
+surface's own colour. So C3D's are on or off: where the reflection is strong enough, the pixel is drawn in
+a highlight colour, such as white. That gives a crisp, cartoon-like shine, and skips the slow `pow` that
+normally shapes the falloff.
+
+- **Each light's pass marks the pixels,** and `resolve` draws them. A blocked light makes no highlight.
+- **The settings go on the material:** the highlight's colour, and how large it is. Off by default.
+- **It comes after smooth shading.** On a flat face the highlight often covers all of it or none.
+- **A highlight in the surface's own colour doesn't show,** like white on white.
+- **`_addSpot` and `_addPoint` probably have to be split first.** They have 109 frame properties of the ~128 they
+  can have (§1), and this needs a direction to the camera and a reflection on top.
 
 ### Lights
 
@@ -846,7 +884,8 @@ have `castShadow` and `receiveShadow`. The filter is always hard. Both `ShadowFi
 `ShadowUpdate` modes work. `renderer.shadows` turns all of it off, and `renderer.drawShadowMap` shows a
 light's map.
 
-**Not yet:** `PCF2x2`.
+**Not yet:** `PCF2x2`. It reads four texels instead of one, and `_addSpot` and `_addPoint` are close to the
+frame size limit (109 of ~128 properties, §1), so they may have to be split first.
 
 #### Frame pipeline
 
@@ -1224,16 +1263,17 @@ labels. Design this layer before the core API settles.
 8. **Done.** `SpotLight` and its shadow, which needs a single perspective map.
 9. **Done.** `PointLight` and its cube-map shadow.
 10. **Done.** Fully deferred lighting: every light is worked out per pixel, after everything is drawn (§7).
-11. `PCF2x2`, and the ordered dithering that smooths its edges.
-12. Smooth shading, redesigned around a normal per pixel (§7, Shading modes), with the dithering from
-    step 11.
-13. Fog.
-14. `Engine.start`, `Billboard`, `raycast`, `Mesh.fromHeightmap` and `Model.fromOBJ`.
-15. Blocks façade.
+11. Smooth shading, with a normal per pixel (§7).
+12. Specular highlights (§7).
+13. `PCF2x2`, and the ordered dithering that smooths its edges and smooth shading's bands.
+14. Fog.
+15. `Engine.start`, `Billboard`, `raycast`, `Mesh.fromHeightmap` and `Model.fromOBJ`.
+16. Blocks façade.
 
-Deferred lighting came before the rest because it changes what they build on. Softer shadows, smooth
-shading and fog are now each a change to the screen passes, plus a normal per pixel for smooth shading.
-Apart from the dithering, their order is flexible.
+Deferred lighting came before the rest because it changes what they build on. Smooth shading, highlights,
+softer shadows and fog are now each a change to the screen passes. Highlights come after smooth shading
+because they look best on it. Apart from that, the order is flexible. Making spot and point lights cheaper
+(§7, Shadows, Later) can go anywhere in it too.
 
 ---
 

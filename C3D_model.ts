@@ -5,7 +5,7 @@ namespace C3D {
     // 3 nums - triangle from three vertices
     public indices: number[];
 
-    // 3 nums - surface direction at each vertex, use for Gouraud shading
+    // 3 nums - surface direction at each vertex, for smooth shading (not built yet)
     public vertexNormals: number[];
     // 3 nums - face direction at each triangle
     public faceNormals: number[];
@@ -302,8 +302,8 @@ namespace C3D {
     }
 
     // Flat w x d rectangle centred on the origin, facing +Y. It is one-sided, so
-    // use CullMode.None to see it from below too. More segments give flat
-    // shading more faces to work with.
+    // use CullMode.None to see it from below too. Lights work per pixel, so it
+    // doesn't need more segments to look right near one.
     //
     // Two triangles per cell, one row of cells after another from -Z to +Z, each
     // row from -X to +X. The whole texture is shown once, its top towards -Z.
