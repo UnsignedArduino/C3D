@@ -383,8 +383,11 @@ namespace C3D {
           halfHeightSub +
           i * NUDGE_Y_STEP;
         // z * invW (NDC Z)
+        // i + 1 because 0 * NUDGE_Z_STEP is exactly 0, which made V8 throw this
+        // function's optimized code away about once a frame. check a deopt log
+        // after changing anything in this loop (simulator-performance.md §1)
         vertexBuf[ii + 2] =
-          vertexBuf[ii + 2] * invW + NUDGE_ZUV + i * NUDGE_Z_STEP;
+          vertexBuf[ii + 2] * invW + NUDGE_ZUV + (i + 1) * NUDGE_Z_STEP;
         // invW (for perspective correct UVs)
         vertexBuf[ii + 3] = invW + NUDGE_INVW;
         // u and v are multiplied by invW
