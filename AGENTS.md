@@ -53,7 +53,18 @@ node tools/snapshots/snapshots.js bench after                   # frame times; c
 node tools/count_frame_properties.js                            # after a build, flags functions near 128
 ```
 
-Results go to `built/snapshots/`. `tools/` isn't in `pxt.json`, so it never ships with the extension.
+Snapshot results go to `built/snapshots/`.
+
+To run the benchmark in `test.ts` without a browser window (needs `mkc serve` running, and Chrome or
+`CHROME_PATH` set to a Chromium). It takes a few minutes and exits with 1 if the benchmark fails:
+
+```bash
+node tools/benchmark/run.js     # report, JSON results, log and screenshot go to built/benchmark/
+```
+
+GitHub runs `pnpm format:check` and this benchmark on every pull request and push to `master`.
+
+`tools/` isn't in `pxt.json`, so it never ships with the extension.
 
 `test.ts` is where local-only manual test, demo and benchmark code goes — per `pxt.json`'s `testFiles`, it
 never ships with the extension. `tsconfig.json` targets ES5 with `noImplicitAny` on but
