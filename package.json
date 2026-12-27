@@ -6,7 +6,6 @@
     "format:check": "biome format"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.11",
-    "playwright-core": "1.66.1"
+    "@biomejs/biome": "2.6.11"
   }
 }

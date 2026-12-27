@@ -55,14 +55,7 @@ node tools/count_frame_properties.js                            # after a build,
 
 Snapshot results go to `built/snapshots/`.
 
-To run the benchmark in `test.ts` without a browser window (needs `mkc serve` running, and Chrome or
-`CHROME_PATH` set to a Chromium). It takes a few minutes and exits with 1 if the benchmark fails:
-
-```bash
-node tools/benchmark/run.js     # report, JSON results, log and screenshot go to built/benchmark/
-```
-
-GitHub runs `pnpm format:check` on every pull request and push to `master`. The benchmark only runs locally.
+GitHub runs `pnpm format:check` on every pull request and push to `master`.
 
 `tools/` isn't in `pxt.json`, so it never ships with the extension.
 
