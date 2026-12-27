@@ -62,7 +62,7 @@ To run the benchmark in `test.ts` without a browser window (needs `mkc serve` ru
 node tools/benchmark/run.js     # report, JSON results, log and screenshot go to built/benchmark/
 ```
 
-GitHub runs `pnpm format:check` and this benchmark on every pull request and push to `master`.
+GitHub runs `pnpm format:check` on every pull request and push to `master`. The benchmark only runs locally.
 
 `tools/` isn't in `pxt.json`, so it never ships with the extension.
 
