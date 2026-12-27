@@ -62,6 +62,11 @@ To run the benchmark in `test.ts` without a browser window (needs `mkc serve` ru
 node tools/benchmark/run.js     # report, JSON results, log and screenshot go to built/benchmark/
 ```
 
+To compare two versions, run them on the same machine with nothing else running, one after the other, and
+copy `built/benchmark/` somewhere in between, since every run replaces it. A test only changed if it moved
+by clearly more than its noise in both runs, and does so again when both versions are run again. `mkc serve`
+keeps serving the last build that worked, so check that a change compiles before benchmarking it.
+
 GitHub runs `pnpm format:check` on every pull request and push to `master`. The benchmark only runs locally.
 
 `tools/` isn't in `pxt.json`, so it never ships with the extension.

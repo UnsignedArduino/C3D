@@ -12,6 +12,11 @@
 // much as the other two groups together. Only compare scores from the same version
 // of this file.
 //
+// Other programs, and other users of a shared machine, only ever make a frame slower,
+// often for seconds at a time. So every test is spread over many short rounds that draw
+// the same frames, and only the fastest time of each frame counts. That also leaves out
+// most garbage collection, which only shows up in meanMs, p95Ms and maxMs.
+//
 // Everything is also logged to the console. Lines starting with C3D_BENCH_JSON hold
 // one JSON object each, with a "type" of start, progress, result, summary or error.
 // Times in them are in ms. The very last line is C3D_BENCH_DONE, unless the simulator
@@ -21,17 +26,18 @@
 // simulator also pauses for about 5 ms after every 20 ms of work, so times over 20 ms
 // include that, like they would in a game.
 namespace C3DBench {
-  const VERSION = 1; // change this whenever scores stop being comparable
+  const VERSION = 2; // change this whenever scores stop being comparable
 
   const WARMUP_FRAMES = 20; // per test, once for all of them before the first round
-  const ROUNDS = 3;
-  const SETTLE_FRAMES = 10; // per test and round, not measured
-  const MEASURED_FRAMES = 40; // per test and round
+  // many short rounds, so that a slow spell can't cover all the rounds of a test
+  const ROUNDS = 8;
+  const SETTLE_FRAMES = 4; // per test and round, not measured
+  const MEASURED_FRAMES = 16; // per test and round
   // very slow devices stop a test early, but never before MIN_FRAMES
-  const MAX_ROUND_MS = 4000;
+  const MAX_ROUND_MS = 2000;
   const MIN_FRAMES = 10;
   // animations go by frame number, so every run and device draws the same frames
-  const SECONDS_PER_FRAME = 1 / 30;
+  const SECONDS_PER_FRAME = 1 / 10;
   const SMOOTH_FPS = 30;
 
   enum Group {
@@ -112,8 +118,10 @@ namespace C3DBench {
     public readonly build: (w: World, q: Quality) => void;
 
     public rounds: number[][] = []; // frame times in micros, a list per round
-    public updateMicros: number = 0;
-    public parts: number[] = []; // micros, summed over all measured frames
+    // of the fastest round, for each frame
+    public bestMicros: number[] = [];
+    public bestUpdate: number[] = [];
+    public bestParts: number[][] = []; // see PART_NAMES
     public frames: number = 0;
     public models: number = 0;
     public modelsDrawn: number = 0;
@@ -125,7 +133,10 @@ namespace C3DBench {
     public capped: boolean = false;
 
     // filled in by finish
-    public ms: number = 0;
+    public ms: number = 0; // mean of bestMicros
+    public updateMs: number = 0;
+    public partsMs: number[] = []; // with updateMs, these add up to ms
+    public noise: number = 0; // in percent, see finish
     public mean: number = 0;
     public p95: number = 0;
     public max: number = 0;
@@ -140,35 +151,25 @@ namespace C3DBench {
       this.group = group;
       this.build = build;
       this.quality = quality;
-      for (let i = 0; i < PART_NAMES.length; i++) this.parts.push(0);
     }
 
-    public addFrame(update: number, s: C3D.RendererStats) {
+    // i counts from 0 in every round
+    public addFrame(
+      i: number,
+      micros: number,
+      update: number,
+      s: C3D.RendererStats,
+    ) {
       this.frames++;
-      this.updateMicros += update;
-      const parts = this.parts;
-      const others =
-        s.timeModelCollect +
-        s.timeShadowMap +
-        s.timeModelSetupAndMats +
-        s.timeModelMVPs +
-        s.timeModelShadeFaces +
-        s.timeModelVertexTrans +
-        s.timeModelTriangleClip +
-        s.timeModelProjection +
-        s.timeModelRasterize +
-        s.timeResolve;
-      parts[0] += s.timeElapsed - others;
-      parts[1] += s.timeModelCollect;
-      parts[2] += s.timeShadowMap;
-      parts[3] += s.timeModelSetupAndMats;
-      parts[4] += s.timeModelMVPs;
-      parts[5] += s.timeModelShadeFaces;
-      parts[6] += s.timeModelVertexTrans;
-      parts[7] += s.timeModelTriangleClip;
-      parts[8] += s.timeModelProjection;
-      parts[9] += s.timeModelRasterize;
-      parts[10] += s.timeResolve;
+      if (i == this.bestMicros.length) {
+        this.bestMicros.push(micros);
+        this.bestUpdate.push(update);
+        this.bestParts.push(this.getParts(s));
+      } else if (micros < this.bestMicros[i]) {
+        this.bestMicros[i] = micros;
+        this.bestUpdate[i] = update;
+        this.bestParts[i] = this.getParts(s);
+      }
       this.models += s.modelsVisible;
       this.modelsDrawn += s.modelsRendered;
       this.trianglesIn += s.trianglesInput;
@@ -178,10 +179,41 @@ namespace C3DBench {
       this.pixelsWritten += s.pixelsWritten;
     }
 
+    private getParts(s: C3D.RendererStats): number[] {
+      const parts = [
+        0,
+        s.timeModelCollect,
+        s.timeShadowMap,
+        s.timeModelSetupAndMats,
+        s.timeModelMVPs,
+        s.timeModelShadeFaces,
+        s.timeModelVertexTrans,
+        s.timeModelTriangleClip,
+        s.timeModelProjection,
+        s.timeModelRasterize,
+        s.timeResolve,
+      ];
+      let others = 0;
+      for (const part of parts) others += part;
+      parts[0] = s.timeElapsed - others;
+      return parts;
+    }
+
+    // like ms, from every other round only
+    private halfMs(first: number, count: number): number {
+      let sum = 0;
+      for (let i = 0; i < count; i++) {
+        let best = this.rounds[first][i];
+        for (let r = first + 2; r < this.rounds.length; r += 2) {
+          best = Math.min(best, this.rounds[r][i]);
+        }
+        sum += best;
+      }
+      return sum / count / 1000;
+    }
+
     public finish() {
-      // every round draws the same frames, so the median of each frame over the
-      // rounds leaves out garbage collection and other one-off hitches, but keeps
-      // frames that are really slower
+      // leaves out frames that a round stopped early never got to
       let count = this.rounds[0].length;
       const all: number[] = [];
       for (const round of this.rounds) {
@@ -189,13 +221,23 @@ namespace C3DBench {
         for (const time of round) all.push(time);
       }
       let sum = 0;
+      let update = 0;
+      for (let p = 0; p < PART_NAMES.length; p++) this.partsMs.push(0);
       for (let i = 0; i < count; i++) {
-        const same: number[] = [];
-        for (const round of this.rounds) same.push(round[i]);
-        same.sort((a, b) => a - b);
-        sum += same[same.length >> 1];
+        sum += this.bestMicros[i];
+        update += this.bestUpdate[i];
+        for (let p = 0; p < PART_NAMES.length; p++) {
+          this.partsMs[p] += this.bestParts[i][p] / count / 1000;
+        }
       }
       this.ms = sum / count / 1000;
+      this.updateMs = update / count / 1000;
+
+      // how far apart two benchmarks with half the rounds would be. differences
+      // smaller than this say nothing
+      const even = this.halfMs(0, count);
+      const odd = this.halfMs(1, count);
+      this.noise = (Math.abs(even - odd) / Math.min(even, odd)) * 100;
 
       all.sort((a, b) => a - b);
       sum = 0;
@@ -1163,8 +1205,9 @@ namespace C3DBench {
 
   // returns how long the frame took in micros
   function drawFrame(w: World, frame: number): number {
-    // starts every frame with the simulator's full 20 ms before it has to pause
-    pause(1);
+    // starts every frame with the simulator's full 20 ms before it has to pause. it
+    // only counts pauses longer than 3 ms
+    pause(5);
     const start = control.micros();
     if (w.update) w.update(frame * SECONDS_PER_FRAME);
     lastUpdate = microsSince(start);
@@ -1212,7 +1255,7 @@ namespace C3DBench {
     for (let i = 0; i < MEASURED_FRAMES; i++) {
       const micros = drawFrame(w, SETTLE_FRAMES + i);
       times.push(micros);
-      test.addFrame(lastUpdate, renderer.stats);
+      test.addFrame(i, micros, lastUpdate, renderer.stats);
       showFrame(test.name, phase, done, micros);
       if (i + 1 >= MIN_FRAMES && control.millis() - start > MAX_ROUND_MS) {
         if (i + 1 < MEASURED_FRAMES) test.capped = true;
@@ -1280,16 +1323,18 @@ namespace C3DBench {
     const parts: any = {};
     let slowest = 0;
     for (let i = 0; i < PART_NAMES.length; i++) {
-      parts[PART_NAMES[i]] = round3(test.perFrame(test.parts[i]) / 1000);
-      if (test.parts[i] > test.parts[slowest]) slowest = i;
+      parts[PART_NAMES[i]] = round3(test.partsMs[i]);
+      if (test.partsMs[i] > test.partsMs[slowest]) slowest = i;
     }
-    const share = (test.parts[slowest] / test.frames / 10 / test.mean) | 0;
+    const share = ((test.partsMs[slowest] / test.ms) * 100) | 0;
     console.log(
       padRight(test.name, 18) +
         padLeft(toFixed(test.ms, 2), 7) +
         " ms" +
         padLeft(toFixed(test.fps(), 0), 6) +
-        " fps  p95" +
+        " fps  noise" +
+        padLeft(toFixed(test.noise, 1), 5) +
+        "%  p95" +
         padLeft(toFixed(test.p95, 2), 7) +
         "  max" +
         padLeft(toFixed(test.max, 2), 7) +
@@ -1303,6 +1348,7 @@ namespace C3DBench {
       quality: test.group == Group.Game ? QUALITY_NAMES[test.quality] : null,
       ms: round3(test.ms),
       fps: round3(test.fps()),
+      noisePercent: round3(test.noise),
       meanMs: round3(test.mean),
       p95Ms: round3(test.p95),
       maxMs: round3(test.max),
@@ -1313,8 +1359,8 @@ namespace C3DBench {
       }),
       frames: test.frames,
       capped: test.capped,
-      // these add up to about meanMs
-      updateMs: round3(test.perFrame(test.updateMicros) / 1000),
+      // these add up to about ms
+      updateMs: round3(test.updateMs),
       partsMs: parts,
       perFrame: {
         models: Math.round(test.perFrame(test.models)),

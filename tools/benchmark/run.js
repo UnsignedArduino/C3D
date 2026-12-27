@@ -103,8 +103,8 @@ function makeReport(results, summary) {
     "",
     "<details><summary>Every test</summary>",
     "",
-    row(["Test", "ms", "fps", "p95 ms", "max ms", "Slowest part"]),
-    row(["---", "---:", "---:", "---:", "---:", "---"]),
+    row(["Test", "ms", "Noise", "fps", "p95 ms", "max ms", "Slowest part"]),
+    row(["---", "---:", "---:", "---:", "---:", "---:", "---"]),
     ...results.map((result) => {
       const [part, ms] = Object.entries(result.partsMs).sort(
         (a, b) => b[1] - a[1],
@@ -112,6 +112,7 @@ function makeReport(results, summary) {
       return row([
         result.name + (result.capped ? " (stopped early)" : ""),
         result.ms.toFixed(2),
+        `${result.noisePercent.toFixed(1)}%`,
         result.fps.toFixed(0),
         result.p95Ms.toFixed(2),
         result.maxMs.toFixed(2),
@@ -121,8 +122,8 @@ function makeReport(results, summary) {
     "",
     "</details>",
     "",
-    "Speeds differ between machines, GitHub's runners included, so small changes " +
-      "from one run to the next don't mean much.",
+    "Noise is how far apart the even and odd rounds were. Speeds differ between " +
+      "machines, so only compare runs from the same one.",
   ];
   return lines.join("\n") + "\n";
 }
