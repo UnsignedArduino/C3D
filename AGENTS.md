@@ -125,8 +125,10 @@ order for everything not yet written. The two companion docs it references:
    `SpotLight` and `PointLight` in `C3D_lights.ts`, with `scene.ambient` and flat normals. Lighting is
    fully deferred: the rasterizer only records which face each pixel shows, then `Lighting.apply` runs one
    pass over the screen per light, which works out its share per pixel, tests the light's shadow map, and
-   adds what's left to `level`. A new kind of light is a new pass there, and the rasterizers must not
-   learn about lights. Hard shadows work for up to `renderer.maxShadowLights` lights:
+   adds what's left to `level`. Directional lights without shadows are added up per face instead, and
+   `level` is only filled if there's another light (`_perPixel`). A new kind of light is a new
+   pass there, and the rasterizers must not learn about lights. Hard shadows work for up to
+   `renderer.maxShadowLights` lights:
    `DirectionalLightShadow`, following the view camera or with fixed bounds, `SpotLightShadow`,
    covering the light's cone, and `PointLightShadow`, a cube map of six `ShadowMap`s. By default a shadow
    map is only redrawn when something in it changed (`ShadowUpdate.OnChange`), so anything new that

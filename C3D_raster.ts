@@ -28,7 +28,22 @@ namespace C3D {
 
     // the others are only read where depth says something was drawn
     public clear() {
-      this.depth.fill(2); // infinitely far away
+      const depth = this.depth;
+      const size = this.width * this.height;
+      // depth.fill is a plain TypeScript loop in pxt, so unroll it to go through the
+      // loop dispatch less often. 2 is infinitely far away
+      let i = 0;
+      for (; i < size - 7; i += 8) {
+        depth[i] = 2;
+        depth[i + 1] = 2;
+        depth[i + 2] = 2;
+        depth[i + 3] = 2;
+        depth[i + 4] = 2;
+        depth[i + 5] = 2;
+        depth[i + 6] = 2;
+        depth[i + 7] = 2;
+      }
+      for (; i < size; i++) depth[i] = 2;
     }
   }
 
@@ -120,8 +135,10 @@ namespace C3D {
       for (let i = 0; i < triangleCount; i++) {
         const n = i * TRI_INT_STRIDE;
         const start = triIntBuf[n + 1];
-        const middle = triIntBuf[n + 2];
         const end = triIntBuf[n + 3];
+        // small triangles often cover no column, so skip the rest of the setup
+        if (start >= end) continue;
+        const middle = triIntBuf[n + 2];
         const f = i * TRI_STRIDE;
         const v0x = triBuf[f];
         const v0y = triBuf[f + 1];
@@ -162,16 +179,16 @@ namespace C3D {
           const yEndValue = Math.ceil(bottomY);
           const yEnd = yEndValue > height ? height : yEndValue;
           let z = v0z + dzdx * (x - v0x) + dzdy * (yStart - v0y);
-          let j = x * height + yStart;
+          const last = x * height + yEnd;
           pixelsTested += yEnd - yStart;
-          for (let y = yStart; y < yEnd; y++) {
-            if (z < zBuf[j]) {
+          // j alone drives the loop, and zBuf goes first to need one less temporary
+          for (let j = x * height + yStart; j < last; j++) {
+            if (zBuf[j] > z) {
               zBuf[j] = z;
               baseBuf[j] = singleOrFaceColor;
               faceIdBuf[j] = id;
               pixelsWritten++;
             }
-            j++;
             z += dzdy;
           }
         }
@@ -201,8 +218,10 @@ namespace C3D {
       for (let i = 0; i < triangleCount; i++) {
         const n = i * TRI_INT_STRIDE;
         const start = triIntBuf[n + 1];
-        const middle = triIntBuf[n + 2];
         const end = triIntBuf[n + 3];
+        // small triangles often cover no column, so skip the rest of the setup
+        if (start >= end) continue;
+        const middle = triIntBuf[n + 2];
         const f = i * TRI_STRIDE;
         const v0x = triBuf[f];
         const v0y = triBuf[f + 1];
@@ -295,10 +314,11 @@ namespace C3D {
           let invW = v0invW + dInvWdx * offX + dInvWdy * offY;
           let uw = v0uw + duwdx * offX + duwdy * offY;
           let vw = v0vw + dvwdx * offX + dvwdy * offY;
-          let j = x * height + yStart;
+          const last = x * height + yEnd;
           pixelsTested += yEnd - yStart;
-          for (let y = yStart; y < yEnd; y++) {
-            if (z < zBuf[j]) {
+          // j alone drives the loop, and zBuf goes first to need one less temporary
+          for (let j = x * height + yStart; j < last; j++) {
+            if (zBuf[j] > z) {
               const w = 1 / invW;
               const tx = ((uw * w * texWidth) | 0) % texWidth;
               const ty = ((vw * w * texHeight) | 0) % texHeight;
@@ -310,7 +330,6 @@ namespace C3D {
                 pixelsWritten++;
               }
             }
-            j++;
             z += dzdy;
             invW += dInvWdy;
             uw += duwdy;

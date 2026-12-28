@@ -800,9 +800,24 @@ namespace C3D {
     }
 
     public identity(): Mat4 {
+      // not e.fill, which is a TypeScript loop
       const e = this.e;
-      e.fill(0);
-      e[0] = e[5] = e[10] = e[15] = 1;
+      e[0] = 1;
+      e[1] = 0;
+      e[2] = 0;
+      e[3] = 0;
+      e[4] = 0;
+      e[5] = 1;
+      e[6] = 0;
+      e[7] = 0;
+      e[8] = 0;
+      e[9] = 0;
+      e[10] = 1;
+      e[11] = 0;
+      e[12] = 0;
+      e[13] = 0;
+      e[14] = 0;
+      e[15] = 1;
       return this;
     }
 
@@ -1554,9 +1569,17 @@ namespace C3D {
     }
 
     public identity(): Mat3 {
+      // not e.fill, which is a TypeScript loop, and this runs for every lit model
       const e = this.e;
-      e.fill(0);
-      e[0] = e[4] = e[8] = 1;
+      e[0] = 1;
+      e[1] = 0;
+      e[2] = 0;
+      e[3] = 0;
+      e[4] = 1;
+      e[5] = 0;
+      e[6] = 0;
+      e[7] = 0;
+      e[8] = 1;
       return this;
     }
 

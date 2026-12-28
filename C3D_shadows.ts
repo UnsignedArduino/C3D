@@ -126,10 +126,7 @@ namespace C3D {
       );
 
       if (changed || always) {
-        if (depths.length < size * size) {
-          depths[size * size - 1] = 0;
-        }
-        depths.fill(1e10); // "nothing here"
+        this._clearMap(depths, size * size);
         for (const model of casters) {
           geometry.begin(model, camera, size, size, false);
           geometry.transform();
@@ -143,6 +140,24 @@ namespace C3D {
       while (casters.length > 0) {
         casters.pop();
       }
+    }
+
+    // fills a map with 1e10, "nothing here", growing it if it has to. written out
+    // because number[].fill is a TypeScript loop, which pays for the loop on every
+    // texel
+    private _clearMap(depths: number[], count: number) {
+      const unrolled = count - (count & 7);
+      for (let i = 0; i < unrolled; i += 8) {
+        depths[i] = 1e10;
+        depths[i + 1] = 1e10;
+        depths[i + 2] = 1e10;
+        depths[i + 3] = 1e10;
+        depths[i + 4] = 1e10;
+        depths[i + 5] = 1e10;
+        depths[i + 6] = 1e10;
+        depths[i + 7] = 1e10;
+      }
+      for (let i = unrolled; i < count; i++) depths[i] = 1e10;
     }
 
     private _drawDepth(
@@ -161,6 +176,8 @@ namespace C3D {
         const start = triIntBuf[n + 1];
         const middle = triIntBuf[n + 2];
         const end = triIntBuf[n + 3];
+        // covers no columns, so there may be nothing in triBuf for it
+        if (start >= end) continue;
         const f = i * TRI_STRIDE;
         const v0x = triBuf[f];
         const v0y = triBuf[f + 1];

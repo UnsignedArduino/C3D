@@ -6,6 +6,7 @@ namespace C3D {
   //   v0x v0y v0z  v1x v1y  dzdx dzdy
   //   dy/dx of the long edge (v0 to v2) and both short ones (v0 to v1, v1 to v2)
   //   ax ay bx by  twice the signed area (for the gradients of other attributes)
+  // A triangle with no pixel columns (start >= end) has nothing written here
   export const TRI_STRIDE = 15;
   // Layout of _triIntBuf, per triangle. Kept apart from the decimals because V8
   // stores whole numbers differently (simulator-performance.md §1):
@@ -31,8 +32,10 @@ namespace C3D {
     // results
     public _vertexBuf: number[] = []; // x, y, z, w, u, v
     public _vertexCount: number = 0;
-    public _indicesBuf: number[] = []; // holds triangles, three indices into vertexBuf
-    public _faceBuf: number[] = []; // holds the original face index of each triangle
+    // set by clip, to its own arrays or, if nothing needed clipping, to the mesh's
+    // indices and _allFaces. only read them
+    public _indicesBuf: number[]; // holds triangles, three indices into vertexBuf
+    public _faceBuf: number[]; // holds the original face index of each triangle
     public _triangleCount: number = 0;
     // results of setup, one entry per triangle that survived culling
     public _triBuf: number[] = []; // see TRI_STRIDE
@@ -40,6 +43,10 @@ namespace C3D {
     public _cullType: number = 0; // 1 culls back faces, -1 front faces, 0 none
 
     private _clipCodeBuf: number[] = []; // holds clip codes for each vertex
+    private _anyOutside: boolean; // is any vertex outside any plane
+    private _clippedIndices: number[] = [];
+    private _clippedFaces: number[] = [];
+    private _allFaces: number[] = []; // 0, 1, 2, ... as long as any mesh needed
     // clipper scratch polygons, same vertex layout as vertexBuf. they never shrink,
     // the clipper keeps its own counts
     private _clipPolyA: number[] = [];
@@ -143,6 +150,7 @@ namespace C3D {
         m23 = e[14],
         m33 = e[15];
       const vertexCount = this._vertexCount;
+      let allCodes = 0;
       for (let i = 0; i < vertexCount; i++) {
         const x = positions[i * 3];
         const y = positions[i * 3 + 1];
@@ -179,6 +187,7 @@ namespace C3D {
           clipCode |= ClipPlane.Far;
         }
         clipCodeBuf[i] = clipCode;
+        allCodes |= clipCode;
       }
       // if the model is textured, copy over the UVs
       if (this._uvs != null) {
@@ -196,10 +205,24 @@ namespace C3D {
           vertexBuf[s + 5] = 0;
         }
       }
+      this._anyOutside = allCodes != 0;
     }
 
     public clip() {
-      let trianglesInput = 0;
+      const triangleCount = this._triangleCount;
+      this._trianglesInput += triangleCount;
+      // every triangle is a trivial accept, so the mesh's own indices will do
+      if (!this._anyOutside) {
+        const allFaces = this._allFaces;
+        for (let i = allFaces.length; i < triangleCount; i++) {
+          allFaces.push(i);
+        }
+        this._indicesBuf = this._indices;
+        this._faceBuf = allFaces;
+        this._trianglesTrivialAccept += triangleCount;
+        return;
+      }
+
       let trianglesTrivialReject = 0;
       let trianglesTrivialAccept = 0;
       let trianglesClipped = 0;
@@ -209,16 +232,16 @@ namespace C3D {
       const indices = this._indices;
       const vertexBuf = this._vertexBuf;
       const clipCodeBuf = this._clipCodeBuf;
-      const indicesBuf = this._indicesBuf;
-      const faceBuf = this._faceBuf;
+      const indicesBuf = this._clippedIndices;
+      const faceBuf = this._clippedFaces;
+      this._indicesBuf = indicesBuf;
+      this._faceBuf = faceBuf;
       // these two swap after every plane, which one is which doesn't matter
       let polyA = this._clipPolyA;
       let polyB = this._clipPolyB;
       let indicesBufCount = 0;
       let faceBufCount = 0;
       let vertexBufCount = this._vertexCount * VERTEX_STRIDE;
-      const triangleCount = this._triangleCount;
-      trianglesInput += triangleCount;
       for (let i = 0; i < triangleCount; i++) {
         const v0 = indices[i * 3];
         const v1 = indices[i * 3 + 1];
@@ -352,7 +375,6 @@ namespace C3D {
       this._triangleCount = (indicesBufCount / 3) | 0;
       this._vertexCount = (vertexBufCount / VERTEX_STRIDE) | 0;
 
-      this._trianglesInput += trianglesInput;
       this._trianglesTrivialReject += trianglesTrivialReject;
       this._trianglesTrivialAccept += trianglesTrivialAccept;
       this._trianglesClipped += trianglesClipped;
@@ -363,6 +385,7 @@ namespace C3D {
     public project() {
       const vertexCount = this._vertexCount;
       const vertexBuf = this._vertexBuf;
+      const textured = this._uvs != null;
       const halfWidth = 0.5 * this._viewWidth;
       const halfWidthSub = halfWidth - 0.5 + NUDGE_XY;
       const halfHeight = 0.5 * this._viewHeight;
@@ -390,9 +413,11 @@ namespace C3D {
           vertexBuf[ii + 2] * invW + NUDGE_ZUV + (i + 1) * NUDGE_Z_STEP;
         // invW (for perspective correct UVs)
         vertexBuf[ii + 3] = invW + NUDGE_INVW;
-        // u and v are multiplied by invW
-        vertexBuf[ii + 4] = vertexBuf[ii + 4] * invW + NUDGE_ZUV;
-        vertexBuf[ii + 5] = vertexBuf[ii + 5] * invW + NUDGE_ZUV;
+        // u and v are multiplied by invW. otherwise nothing reads them
+        if (textured) {
+          vertexBuf[ii + 4] = vertexBuf[ii + 4] * invW + NUDGE_ZUV;
+          vertexBuf[ii + 5] = vertexBuf[ii + 5] * invW + NUDGE_ZUV;
+        }
       }
     }
 
@@ -410,6 +435,10 @@ namespace C3D {
       const triangleCount = this._triangleCount;
       const cullType = this._cullType;
       const width = this._viewWidth;
+      // skipped triangles would leave holes, which make the array slow to read
+      while (triBuf.length < triangleCount * TRI_STRIDE) {
+        triBuf.push(NUDGE_ZUV);
+      }
       let count = 0;
       for (let i = 0; i < triangleCount; i++) {
         let o0 = indicesBuf[i * 3] * VERTEX_STRIDE;
@@ -449,19 +478,8 @@ namespace C3D {
           o1 = tmp;
         }
         v0x = vertexBuf[o0];
-        v0y = vertexBuf[o0 + 1];
-        const v0z = vertexBuf[o0 + 2];
         v1x = vertexBuf[o1];
-        v1y = vertexBuf[o1 + 1];
         v2x = vertexBuf[o2];
-        v2y = vertexBuf[o2 + 1];
-        const ax = v1x - v0x;
-        const ay = v1y - v0y;
-        const az = vertexBuf[o1 + 2] - v0z;
-        const bx = v2x - v0x;
-        const by = v2y - v0y;
-        const bz = vertexBuf[o2 + 2] - v0z;
-        area2 = ax * by - bx * ay;
 
         // | 0 turns a -0 into 0, which isn't a whole number to V8
         const startX = Math.ceil(v0x) | 0;
@@ -476,22 +494,38 @@ namespace C3D {
         triIntBuf[n + 5] = o1;
         triIntBuf[n + 6] = o2;
 
-        const f = count * TRI_STRIDE;
-        triBuf[f] = v0x;
-        triBuf[f + 1] = v0y;
-        triBuf[f + 2] = v0z;
-        triBuf[f + 3] = v1x;
-        triBuf[f + 4] = v1y;
-        triBuf[f + 5] = (az * by - ay * bz) / area2;
-        triBuf[f + 6] = (ax * bz - az * bx) / area2;
-        triBuf[f + 7] = (v2y - v0y) / (v2x - v0x);
-        triBuf[f + 8] = (v1y - v0y) / (v1x - v0x);
-        triBuf[f + 9] = (v2y - v1y) / (v2x - v1x);
-        triBuf[f + 10] = ax;
-        triBuf[f + 11] = ay;
-        triBuf[f + 12] = bx;
-        triBuf[f + 13] = by;
-        triBuf[f + 14] = area2;
+        // a triangle that falls between two columns covers no pixels. the
+        // rasterizers still get it, for the stats, but never use the rest
+        if (startX < endX) {
+          v0y = vertexBuf[o0 + 1];
+          const v0z = vertexBuf[o0 + 2];
+          v1y = vertexBuf[o1 + 1];
+          v2y = vertexBuf[o2 + 1];
+          const ax = v1x - v0x;
+          const ay = v1y - v0y;
+          const az = vertexBuf[o1 + 2] - v0z;
+          const bx = v2x - v0x;
+          const by = v2y - v0y;
+          const bz = vertexBuf[o2 + 2] - v0z;
+          area2 = ax * by - bx * ay;
+
+          const f = count * TRI_STRIDE;
+          triBuf[f] = v0x;
+          triBuf[f + 1] = v0y;
+          triBuf[f + 2] = v0z;
+          triBuf[f + 3] = v1x;
+          triBuf[f + 4] = v1y;
+          triBuf[f + 5] = (az * by - ay * bz) / area2;
+          triBuf[f + 6] = (ax * bz - az * bx) / area2;
+          triBuf[f + 7] = (v2y - v0y) / (v2x - v0x);
+          triBuf[f + 8] = (v1y - v0y) / (v1x - v0x);
+          triBuf[f + 9] = (v2y - v1y) / (v2x - v1x);
+          triBuf[f + 10] = ax;
+          triBuf[f + 11] = ay;
+          triBuf[f + 12] = bx;
+          triBuf[f + 13] = by;
+          triBuf[f + 14] = area2;
+        }
         count++;
       }
       this._trianglesCulled += triangleCount - count;
