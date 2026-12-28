@@ -1,7 +1,7 @@
 // Fixed scenes that check what the engine draws. test.ts starts them in "scenes" mode.
-// They log every pixel, and "snapshots.js capture" and "diff" compare those between two
-// versions of the engine, see tools/snapshots/snapshots.js. Nothing in here can tell
-// whether a picture is right.
+// They log every pixel, and "snapshots.js capture" and "capture-diff" compare those
+// between two versions of the engine, see tools/snapshots/snapshots.js. Nothing in here
+// can tell whether a picture is right.
 //
 // They only use the public API plus _drawShadowMap, so they build against older versions
 // too. Anything newer goes between "#if Name" and "#endif" comments, which snapshots.js

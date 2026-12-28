@@ -48,8 +48,10 @@ it. Needs `mkc serve` running and a browser to open the URL that `capture` and `
 ```bash
 node tools/snapshots/snapshots.js capture before --ref master   # fixed scenes, from a commit
 node tools/snapshots/snapshots.js capture after                 # same, from the working tree
-node tools/snapshots/snapshots.js diff before after             # exits 1 if any pixel or count differs
-node tools/snapshots/snapshots.js bench after                   # test_C3D_benchmark.ts, 1-2 min; compare with `times`
+node tools/snapshots/snapshots.js capture-diff before after     # exits 1 if any pixel or count differs
+node tools/snapshots/snapshots.js bench before --ref master     # test_C3D_benchmark.ts, 1-2 min
+node tools/snapshots/snapshots.js bench after
+node tools/snapshots/snapshots.js bench-diff before after       # times next to each other, and the change in %
 node tools/count_frame_properties.js                            # after a build, flags functions near 128
 ```
 

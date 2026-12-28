@@ -1,13 +1,14 @@
 // Compares two versions of the engine: every pixel of the scenes in
-// test_C3D_scenes.ts, and the frame times of test_C3D_benchmark.ts. Needs `mkc serve` running (it borrows its simulator) and a browser.
+// test_C3D_scenes.ts, and the frame times of test_C3D_benchmark.ts. Needs `mkc serve`
+// running (it borrows its simulator) and a browser.
 //
 //   node tools/snapshots/snapshots.js capture before --ref master
 //   node tools/snapshots/snapshots.js capture after
-//   node tools/snapshots/snapshots.js diff before after
+//   node tools/snapshots/snapshots.js capture-diff before after
 //
 //   node tools/snapshots/snapshots.js bench before --ref master
 //   node tools/snapshots/snapshots.js bench after
-//   node tools/snapshots/snapshots.js times before after
+//   node tools/snapshots/snapshots.js bench-diff before after
 //
 // capture and bench build the working tree, or the commit given with --ref, then
 // print a URL to open and exit once the page is done. Everything is written to
@@ -15,7 +16,10 @@
 //
 // The tests always come from the working tree. Lines in them between "// #if Name" and
 // "// #endif" are left out for versions of the engine without a class or enum of that
-// name. diff lists their images as missing, and times shows a dash.
+// name. capture-diff lists their images as missing, and bench-diff shows dashes.
+//
+// bench-diff takes two or more benchmarks. Its last column is how much ms changed from
+// the first one, so below 0% is faster. Scores go the other way, higher is faster.
 const { execFileSync, execSync } = require("child_process");
 const fs = require("fs");
 const http = require("http");
@@ -239,7 +243,7 @@ function writeSheet(file, images, colorAt) {
 
 const pixel = (image, x, y) => parseInt(image.cols[x][y], 16);
 
-function diff(nameA, nameB) {
+function captureDiff(nameA, nameB) {
   const a = load(nameA);
   const b = load(nameB);
   const names = [
@@ -303,7 +307,14 @@ function loadBench(name) {
   return bench;
 }
 
-function times(names) {
+// how much b differs from a, like "-12.3%"
+function change(a, b) {
+  const percent = ((b / a - 1) * 100).toFixed(1);
+  return `${percent > 0 ? "+" : ""}${percent}%`;
+}
+
+// one row per benchmark for every test, compared with the first benchmark
+function printTimes(names) {
   const benches = names.map(loadBench);
   // ms is what the score uses, the parts add up to about the mean
   const columns = {
@@ -323,18 +334,32 @@ function times(names) {
         name.padEnd(16) +
         cells.map((c) => c.padStart(9)).join(""),
     );
-  row("test", "benchmark", Object.keys(columns));
+  const comparing = benches.length > 1;
+  const first = benches[0];
+  const header = Object.keys(columns);
+  if (comparing) header.push("change");
+  row("test", "benchmark", header);
   const tests = new Set(benches.flatMap((b) => Object.keys(b.tests)));
   for (const test of tests)
-    for (const { name, tests } of benches) {
-      const result = tests[test];
+    for (const bench of benches) {
+      const result = bench.tests[test];
       const cells = Object.values(columns).map((read) =>
         result ? read(result).toFixed(2) : "-",
       );
-      row(test, name, cells);
+      if (comparing) {
+        const base = first.tests[test];
+        const known = bench != first && base && result;
+        cells.push(known ? change(base.ms, result.ms) : "-");
+      }
+      row(test, bench.name, cells);
     }
-  for (const { name, summary } of benches)
-    console.log(`${name}: ${summary ? `score ${summary.score}` : "no score"}`);
+  for (const bench of benches) {
+    const { name, summary } = bench;
+    let line = `${name}: ${summary ? `score ${summary.score}` : "no score"}`;
+    if (bench != first && summary && first.summary)
+      line += ` (${change(first.summary.score, summary.score)})`;
+    console.log(line);
+  }
 }
 
 // ---- command line
@@ -360,11 +385,11 @@ async function main() {
       build(`${name}_bench`, "benchmark", ref),
       path.join(OUT, `${name}_bench.txt`),
     );
-    times([name]);
-  } else if (command == "diff" && names.length == 2) {
-    diff(names[0], names[1]);
-  } else if (command == "times") {
-    times(names);
+    printTimes([name]);
+  } else if (command == "capture-diff" && names.length == 2) {
+    captureDiff(names[0], names[1]);
+  } else if (command == "bench-diff" && names.length >= 2) {
+    printTimes(names);
   } else {
     fail(usage);
   }

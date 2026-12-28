@@ -1280,8 +1280,8 @@ because they look best on it. Apart from that, the order is flexible. Making spo
 ## 12. Benchmarking
 
 - **`tools/snapshots/snapshots.js` compares two versions of the engine**, pixel by pixel over fixed
-  scenes (`capture`, `diff`) and by frame time (`bench`, `times`). It can build any commit, so there are
-  no stored baselines. The scenes are in `test_C3D_scenes.ts` and the benchmark is
+  scenes (`capture`, `capture-diff`) and by frame time (`bench`, `bench-diff`). It can
+  build any commit, so there are no stored baselines. The scenes are in `test_C3D_scenes.ts` and the benchmark is
   `test_C3D_benchmark.ts`. Add a scene for anything new that draws, between `// #if ClassName`
   and `// #endif` if it needs a class or enum that older commits don't have. A pure refactor or a
   caching change should differ by 0 pixels.
