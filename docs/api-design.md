@@ -1287,8 +1287,9 @@ because they look best on it. Apart from that, the order is flexible. Making spo
 - **Add a scene for anything new that draws,** between `// #if ClassName` and `// #endif` if it needs a class
   or enum that older commits don't have. `test:visual` lists those as new instead of failing. A pure
   refactor or a caching change should differ by 0 pixels.
-- **Frame times are noisy.** Comparing a commit with itself in a cloud container gave 5% in score and up to
-  18% in one test, so repeat a run before drawing conclusions from a small change.
+- **Frame times are noisy.** Comparing the same engine code twice in a cloud container gave -5% and +14% in
+  score, so only trust a change that shows up in several runs.
+  Only one test runs at a time on a computer, because two would slow each other down.
 - **The old benchmark scene is a worst case.** It has 1000 unit cubes in a ±5 box with the camera at
   z = 10, which gives ~112 covered pixels per triangle with ~93% of them z-rejected. It measures
   triangle setup and overdraw, not span throughput. Keep a second scene with fewer, larger triangles,

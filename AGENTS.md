@@ -60,7 +60,12 @@ node tools/count_frame_properties.js   # after a build, flags functions near 128
   something went wrong. For an intended change, look at `visual_before.png`, `visual_after.png` and
   `diff.png` (changes in magenta).
 - **`test:speed`** never fails. Below 0% in `change` is faster, but a higher score is better. The same code
-  can differ by 5% in score and almost 20% in one test, so run it again before believing a small change.
+  has differed by 14% in score in a cloud container, so run it a few times and only believe a change that keeps
+  showing up.
+- **Several agents at once:** give each its own git worktree (with its own `pnpm install`), or the results mix
+  everyone's edits. Only one test runs at a time on a computer and the rest wait for their turn, so run them in
+  the background. Don't edit files until it prints `Both versions are built`, and avoid other heavy work
+  during `test:speed`. After merging several optimizations, test the combined result too.
 - **On `master` after committing,** pass `--ref`, or it compares the commit with itself.
 
 Results go to `built/snapshots/`. `tools/snapshots/snapshots.js` runs both, and has commands for the

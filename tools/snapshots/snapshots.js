@@ -27,6 +27,9 @@
 //   --no-browser  print a URL to open in any browser instead, and wait for that
 //   C3D_BROWSER   environment variable with the path of another Chromium browser
 //
+// Only one runs at a time on a computer, others wait for their turn before they build
+// anything, even from another worktree. Two at once would slow each other down.
+//
 // Exits with 1 if the images differ, and 2 if something went wrong. Times never fail.
 //
 // The tests always come from the working tree. Lines in them between "// #if Name" and
@@ -39,6 +42,7 @@
 const { execFileSync, execSync, spawn, spawnSync } = require("child_process");
 const fs = require("fs");
 const http = require("http");
+const net = require("net");
 const path = require("path");
 const zlib = require("zlib");
 
@@ -47,6 +51,7 @@ const OUT = path.join(ROOT, "built", "snapshots");
 const PORT = 7100;
 const MKC_PORT = 7001;
 const OWN_MKC_PORT = 7101; // for the one started here, so it's never in the way
+const LOCK_PORT = 7102;
 const SERVE_TIMEOUT = 3 * 60 * 1000; // the first start downloads the simulator
 const RUN_TIMEOUTS = { scenes: 5 * 60 * 1000, benchmark: 15 * 60 * 1000 };
 
@@ -81,6 +86,59 @@ function resolveRef(ref) {
     return hash;
   }
   return fail(`No commit called ${ref}, it may have to be fetched first`);
+}
+
+// ---- taking turns
+
+const LOCK_GREETING = "C3D snapshots: ";
+
+// resolves to false if the port is taken
+function tryLock(command) {
+  return new Promise((resolve) => {
+    // tells the ones that wait what they're waiting for
+    const server = net.createServer((socket) => {
+      socket.on("error", () => {});
+      socket.end(`${LOCK_GREETING}${command} in ${ROOT}`);
+    });
+    server.on("error", (e) =>
+      e.code == "EADDRINUSE" ? resolve(false) : fail(String(e)),
+    );
+    server.listen(LOCK_PORT, "127.0.0.1", () => {
+      server.unref();
+      resolve(true);
+    });
+  });
+}
+
+// what the program on the lock port says, "" if it's gone or says nothing
+function askLockHolder() {
+  return new Promise((resolve) => {
+    let text = "";
+    const socket = net.connect(LOCK_PORT, "127.0.0.1");
+    socket.setTimeout(5000, () => socket.destroy());
+    socket.on("data", (data) => (text += data));
+    socket.on("error", () => {});
+    socket.on("close", () => resolve(text));
+  });
+}
+
+// a port as the lock, because the system frees it however this process ends
+async function waitForTurn(command) {
+  let waitingFor = "";
+  let silent = 0;
+  while (!(await tryLock(command))) {
+    const holder = await askLockHolder();
+    if (holder.startsWith(LOCK_GREETING)) {
+      silent = 0;
+      if (holder != waitingFor)
+        console.log(`Waiting for ${holder.slice(LOCK_GREETING.length)}`);
+      waitingFor = holder;
+    } else if (++silent == 5) {
+      // once can be a run that just ended
+      fail(`Port ${LOCK_PORT} is in use by another program`);
+    }
+    await sleep(1000);
+  }
 }
 
 // ---- building
@@ -184,9 +242,12 @@ let simulatorPort = 0;
 async function findSimulator() {
   if (simulatorPort) return simulatorPort;
   if (await hasSimulator(MKC_PORT)) return (simulatorPort = MKC_PORT);
-  // or the wait below would find someone else's
-  if (await hasSimulator(OWN_MKC_PORT))
-    fail(`Port ${OWN_MKC_PORT} is in use, maybe by another snapshots.js`);
+  // the previous run's can take a moment to stop. if it doesn't, that run was killed
+  // and left it behind, so use it
+  for (let i = 0; await hasSimulator(OWN_MKC_PORT); i++) {
+    if (i == 10) return (simulatorPort = OWN_MKC_PORT);
+    await sleep(500);
+  }
   console.log("Starting mkc serve, because it isn't running");
   const serve = startMkcServe();
   const end = Date.now() + SERVE_TIMEOUT;
@@ -337,7 +398,7 @@ async function run(binary, outFile, mode) {
     server.on("error", (e) =>
       fail(
         e.code == "EADDRINUSE"
-          ? `Port ${PORT} is in use, maybe by another snapshots.js`
+          ? `Port ${PORT} is in use by another program`
           : String(e),
       ),
     );
@@ -565,34 +626,44 @@ function printTimes(names) {
 
 // ---- command line
 
-async function capture(name, ref) {
-  const out = path.join(OUT, `${name}.txt`);
-  await run(build(name, "scenes", ref), out, "scenes");
+const buildScenes = (name, ref) => build(name, "scenes", ref);
+const buildBench = (name, ref) => build(`${name}_bench`, "benchmark", ref);
+
+async function capture(name, binary) {
+  await run(binary, path.join(OUT, `${name}.txt`), "scenes");
   const images = Object.values(load(name).images);
   writeSheet(path.join(OUT, `${name}.png`), images, (image, x, y) =>
     PALETTE[pixel(image, x, y)],
   );
 }
 
-async function bench(name, ref) {
-  const out = path.join(OUT, `${name}_bench.txt`);
-  await run(build(`${name}_bench`, "benchmark", ref), out, "benchmark");
+async function bench(name, binary) {
+  await run(binary, path.join(OUT, `${name}_bench.txt`), "benchmark");
 }
 
 // or comparing a commit with itself would look like a pass
-function warnIfSameEngine(ref) {
+function sameEngineNote(ref) {
   const same = spawnSync("git", ["diff", "--quiet", ref, "--", "C3D_*.ts"], {
     cwd: ROOT,
   });
-  if (same.status == 0)
-    console.log(
-      "NOTE: both versions have the same C3D_*.ts files. Use --ref with a commit from before your change",
-    );
+  return same.status == 0
+    ? "NOTE: both versions have the same C3D_*.ts files. Use --ref with a commit from before your change"
+    : "";
+}
+
+// both before running either, so edits made during the run don't end up in it
+function buildBoth(buildOne, prefix, ref) {
+  const before = buildOne(`${prefix}_before`, ref);
+  const after = buildOne(`${prefix}_after`, null);
+  const note = sameEngineNote(ref);
+  console.log("Both versions are built, editing files is safe again");
+  return { before, after, note };
 }
 
 async function testVisual(ref) {
-  await capture("visual_before", ref);
-  await capture("visual_after", null);
+  const { before, after, note } = buildBoth(buildScenes, "visual", ref);
+  await capture("visual_before", before);
+  await capture("visual_after", after);
   const { total, different, added } = captureDiff(
     "visual_before",
     "visual_after",
@@ -603,18 +674,19 @@ async function testVisual(ref) {
   console.log(verdict);
   if (different)
     console.log("If that's intended, check the .png files listed above");
-  warnIfSameEngine(ref);
+  if (note) console.log(note);
   process.exitCode = different ? 1 : 0;
 }
 
 async function testSpeed(ref) {
-  await bench("speed_before", ref);
-  await bench("speed_after", null);
+  const { before, after, note } = buildBoth(buildBench, "speed", ref);
+  await bench("speed_before", before);
+  await bench("speed_after", after);
   printTimes(["speed_before", "speed_after"]);
   console.log(
-    "Times are noisy: the same code can differ by 5% in score and more in one test. Run it again to confirm",
+    "Times are noisy: the same code has differed by 14% in score. Run it a few times before trusting a change",
   );
-  warnIfSameEngine(ref);
+  if (note) console.log(note);
 }
 
 async function main() {
@@ -655,11 +727,12 @@ async function main() {
   checkMkc();
   if (command.startsWith("test-")) ref = ref || "master";
   if (ref) ref = resolveRef(ref);
+  await waitForTurn(command);
   if (command == "test-visual") await testVisual(ref);
   if (command == "test-speed") await testSpeed(ref);
-  if (command == "capture") await capture(names[0], ref);
+  if (command == "capture") await capture(names[0], buildScenes(names[0], ref));
   if (command == "bench") {
-    await bench(names[0], ref);
+    await bench(names[0], buildBench(names[0], ref));
     printTimes(names);
   }
 }
