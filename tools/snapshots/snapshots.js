@@ -1,6 +1,12 @@
 // Compares two versions of the engine: every pixel of the scenes in
-// test_C3D_scenes.ts, and the frame times of test_C3D_benchmark.ts. Needs `mkc serve`
-// running (it borrows its simulator) and a browser.
+// test_C3D_scenes.ts, and the frame times of test_C3D_benchmark.ts.
+//
+//   pnpm test:visual               the working tree against master
+//   pnpm test:speed                same, for frame times
+//   pnpm test:visual --ref abc123  against another commit
+//
+// Those run "test-visual" and "test-speed" below. Each step also has a command, for
+// anything else, like comparing three benchmarks:
 //
 //   node tools/snapshots/snapshots.js capture before --ref master
 //   node tools/snapshots/snapshots.js capture after
@@ -10,19 +16,33 @@
 //   node tools/snapshots/snapshots.js bench after
 //   node tools/snapshots/snapshots.js bench-diff before after
 //
-// capture and bench build the working tree, or the commit given with --ref, then
-// print a URL to open and exit once the page is done. Everything is written to
-// built/snapshots, which git ignores.
+// capture and bench build the working tree, or the commit given with --ref. Everything
+// is written to built/snapshots, which git ignores.
+//
+// Needs mkc (npm i -g makecode), and Chrome or Edge. The simulator comes from the
+// `mkc serve` on port 7001, or from one started just for this if there is none.
+//
+//   --headless    no window for benchmarks either, the default without a display.
+//                 Only compare times that were measured the same way
+//   --no-browser  print a URL to open in any browser instead, and wait for that
+//   C3D_BROWSER   environment variable with the path of another Chromium browser
+//
+// Only one runs at a time on a computer, others wait for their turn before they build
+// anything, even from another worktree. Two at once would slow each other down.
+//
+// Exits with 1 if the images differ, and 2 if something went wrong. Times never fail.
 //
 // The tests always come from the working tree. Lines in them between "// #if Name" and
 // "// #endif" are left out for versions of the engine without a class or enum of that
-// name. capture-diff lists their images as missing, and bench-diff shows dashes.
+// name. capture-diff lists their images as missing, test-visual only fails if it's the
+// working tree that misses them, and bench-diff shows dashes.
 //
 // bench-diff takes two or more benchmarks. Its last column is how much ms changed from
 // the first one, so below 0% is faster. Scores go the other way, higher is faster.
-const { execFileSync, execSync } = require("child_process");
+const { execFileSync, execSync, spawn, spawnSync } = require("child_process");
 const fs = require("fs");
 const http = require("http");
+const net = require("net");
 const path = require("path");
 const zlib = require("zlib");
 
@@ -30,10 +50,95 @@ const ROOT = path.join(__dirname, "..", "..");
 const OUT = path.join(ROOT, "built", "snapshots");
 const PORT = 7100;
 const MKC_PORT = 7001;
+const OWN_MKC_PORT = 7101; // for the one started here, so it's never in the way
+const LOCK_PORT = 7102;
+const SERVE_TIMEOUT = 3 * 60 * 1000; // the first start downloads the simulator
+const RUN_TIMEOUTS = { scenes: 5 * 60 * 1000, benchmark: 15 * 60 * 1000 };
+
+const options = { headless: false, browser: true };
 
 function fail(message) {
   console.error(message);
-  process.exit(1);
+  process.exit(2);
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// ---- checks
+
+function checkMkc() {
+  try {
+    execSync("mkc --version", { stdio: "pipe" });
+  } catch (e) {
+    fail("Can't run mkc, install it with: npm i -g makecode");
+  }
+}
+
+// the full hash, so a branch can't move between two builds
+function resolveRef(ref) {
+  const git = (...args) =>
+    spawnSync("git", args, { cwd: ROOT, encoding: "utf8" }).stdout.trim();
+  // a fresh clone of another branch may only have origin/master
+  for (const name of [ref, `origin/${ref}`]) {
+    const hash = git("rev-parse", "--verify", "-q", `${name}^{commit}`);
+    if (!hash) continue;
+    console.log(`${name} is ${git("log", "-1", "--format=%h %s", hash)}`);
+    return hash;
+  }
+  return fail(`No commit called ${ref}, it may have to be fetched first`);
+}
+
+// ---- taking turns
+
+const LOCK_GREETING = "C3D snapshots: ";
+
+// resolves to false if the port is taken
+function tryLock(command) {
+  return new Promise((resolve) => {
+    // tells the ones that wait what they're waiting for
+    const server = net.createServer((socket) => {
+      socket.on("error", () => {});
+      socket.end(`${LOCK_GREETING}${command} in ${ROOT}`);
+    });
+    server.on("error", (e) =>
+      e.code == "EADDRINUSE" ? resolve(false) : fail(String(e)),
+    );
+    server.listen(LOCK_PORT, "127.0.0.1", () => {
+      server.unref();
+      resolve(true);
+    });
+  });
+}
+
+// what the program on the lock port says, "" if it's gone or says nothing
+function askLockHolder() {
+  return new Promise((resolve) => {
+    let text = "";
+    const socket = net.connect(LOCK_PORT, "127.0.0.1");
+    socket.setTimeout(5000, () => socket.destroy());
+    socket.on("data", (data) => (text += data));
+    socket.on("error", () => {});
+    socket.on("close", () => resolve(text));
+  });
+}
+
+// a port as the lock, because the system frees it however this process ends
+async function waitForTurn(command) {
+  let waitingFor = "";
+  let silent = 0;
+  while (!(await tryLock(command))) {
+    const holder = await askLockHolder();
+    if (holder.startsWith(LOCK_GREETING)) {
+      silent = 0;
+      if (holder != waitingFor)
+        console.log(`Waiting for ${holder.slice(LOCK_GREETING.length)}`);
+      waitingFor = holder;
+    } else if (++silent == 5) {
+      // once can be a run that just ended
+      fail(`Port ${LOCK_PORT} is in use by another program`);
+    }
+    await sleep(1000);
+  }
 }
 
 // ---- building
@@ -48,6 +153,7 @@ function build(name, mode, ref) {
     ref
       ? execFileSync("git", ["show", `${ref}:${file}`], { cwd: ROOT })
       : fs.readFileSync(path.join(ROOT, file));
+  console.log(`Building ${name}`);
   const dir = path.join(OUT, "projects", name);
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true });
@@ -81,6 +187,136 @@ function build(name, mode, ref) {
     fail(`Build failed:\n${e.stdout}${e.stderr}`);
   }
   return path.join(dir, "built", "binary.js");
+}
+
+// ---- the simulator
+
+function hasSimulator(port) {
+  return new Promise((resolve) => {
+    const req = http.get(
+      { host: "127.0.0.1", port, path: "/sim.html", timeout: 5000 },
+      (res) => {
+        res.resume();
+        resolve(res.statusCode == 200);
+      },
+    );
+    req.on("timeout", () => req.destroy());
+    req.on("error", () => resolve(false));
+  });
+}
+
+let stopMkcServe = () => {}; // does something once it's started
+
+function startMkcServe() {
+  // an empty project, because serve also builds the one it runs in
+  const dir = path.join(OUT, "projects", "_serve");
+  fs.mkdirSync(dir, { recursive: true });
+  const config = JSON.parse(fs.readFileSync(path.join(ROOT, "pxt.json")));
+  config.files = ["main.ts"];
+  config.testFiles = [];
+  fs.writeFileSync(path.join(dir, "pxt.json"), JSON.stringify(config, null, 4));
+  fs.writeFileSync(path.join(dir, "main.ts"), "");
+  const windows = process.platform == "win32";
+  const serve = spawn(`mkc serve --no-watch -p ${OWN_MKC_PORT}`, {
+    cwd: dir,
+    shell: true, // mkc is a .cmd file on Windows
+    detached: !windows, // a process group, so the shell's children stop too
+    windowsHide: true,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const state = { output: "", exited: false };
+  serve.stdout.on("data", (data) => (state.output += data));
+  serve.stderr.on("data", (data) => (state.output += data));
+  serve.on("exit", () => (state.exited = true));
+  stopMkcServe = () => {
+    if (state.exited) return;
+    state.exited = true;
+    if (windows) spawnSync("taskkill", ["/pid", `${serve.pid}`, "/t", "/f"]);
+    else process.kill(-serve.pid);
+  };
+  return state;
+}
+
+let simulatorPort = 0;
+
+async function findSimulator() {
+  if (simulatorPort) return simulatorPort;
+  if (await hasSimulator(MKC_PORT)) return (simulatorPort = MKC_PORT);
+  // the previous run's can take a moment to stop. if it doesn't, that run was killed
+  // and left it behind, so use it
+  for (let i = 0; await hasSimulator(OWN_MKC_PORT); i++) {
+    if (i == 10) return (simulatorPort = OWN_MKC_PORT);
+    await sleep(500);
+  }
+  console.log("Starting mkc serve, because it isn't running");
+  const serve = startMkcServe();
+  const end = Date.now() + SERVE_TIMEOUT;
+  while (!(await hasSimulator(OWN_MKC_PORT))) {
+    if (serve.exited) fail(`mkc serve stopped:\n${serve.output}`);
+    if (Date.now() > end) fail(`mkc serve didn't start:\n${serve.output}`);
+    await sleep(500);
+  }
+  return (simulatorPort = OWN_MKC_PORT);
+}
+
+// ---- the browser
+
+async function launchBrowser(mode) {
+  let chromium;
+  try {
+    chromium = require("playwright-core").chromium;
+  } catch (e) {
+    fail("playwright-core is missing, run pnpm install (or use --no-browser)");
+  }
+  const noDisplay =
+    process.platform == "linux" &&
+    !process.env.DISPLAY &&
+    !process.env.WAYLAND_DISPLAY;
+  // a window is closer to how games run, but only times care about that
+  const headless = mode == "scenes" || options.headless || noDisplay;
+  if (mode == "benchmark")
+    console.log(headless ? "Measuring headless" : "Keep the window visible");
+  const custom = process.env.C3D_BROWSER;
+  const choices = custom
+    ? [{ executablePath: custom }]
+    : [{ channel: "chrome" }, { channel: "msedge" }, {}];
+  const errors = [];
+  for (const choice of choices) {
+    try {
+      return await chromium.launch({ ...choice, headless });
+    } catch (e) {
+      errors.push(e.message.split("\n")[0]);
+    }
+  }
+  return fail(
+    `No browser could be started. Install Chrome or Edge, set C3D_BROWSER to the path of one, or use --no-browser\n  ${errors.join("\n  ")}`,
+  );
+}
+
+// opens the page and fails if it doesn't get to the end. returns what closes it
+async function openPage(url, mode) {
+  const browser = await launchBrowser(mode);
+  const page = await browser.newPage();
+  let closing = false;
+  const closed = () => {
+    if (!closing) fail("The browser was closed before the tests finished");
+  };
+  page.on("close", closed);
+  page.on("crash", () => fail("The page crashed"));
+  browser.on("disconnected", closed);
+  const minutes = RUN_TIMEOUTS[mode] / 60000;
+  const timer = setTimeout(async () => {
+    const giveUp = (log) =>
+      fail(`Not finished after ${minutes} minutes. The log ends with:\n${log}`);
+    setTimeout(() => giveUp("(the page doesn't answer)"), 5000);
+    giveUp(await page.evaluate("log.slice(-1000)"));
+  }, RUN_TIMEOUTS[mode]);
+  await page.goto(url);
+  return async () => {
+    closing = true;
+    clearTimeout(timer);
+    await browser.close();
+  };
 }
 
 // ---- running
@@ -119,8 +355,12 @@ addEventListener("message", (e) => {
 fetch("/binary.js").then((r) => r.text()).then((text) => { code = text; sim.src = "/sim.html"; });
 </script>`;
 
-function run(binary, outFile) {
-  return new Promise((resolve) => {
+async function run(binary, outFile, mode) {
+  const simulator = await findSimulator();
+  const url = `http://127.0.0.1:${PORT}/`;
+  let saved;
+  const finished = new Promise((resolve) => (saved = resolve));
+  await new Promise((resolve) => {
     const server = http.createServer((req, res) => {
       if (req.url == "/") {
         res.setHeader("content-type", "text/html");
@@ -135,13 +375,13 @@ function run(binary, outFile) {
           res.end("ok", () => {
             server.close();
             server.closeAllConnections();
-            resolve(body);
+            saved();
           });
         });
       } else {
         // the simulator itself comes from mkc serve
         const proxied = http.request(
-          { host: "127.0.0.1", port: MKC_PORT, path: req.url },
+          { host: "127.0.0.1", port: simulator, path: req.url },
           (r) => {
             res.writeHead(r.statusCode, r.headers);
             r.pipe(res);
@@ -150,16 +390,31 @@ function run(binary, outFile) {
         proxied.on("error", () => {
           res.statusCode = 502;
           res.end();
-          console.error(`Nothing answers on port ${MKC_PORT}, start mkc serve`);
+          fail(`mkc serve on port ${simulator} stopped answering`);
         });
         req.pipe(proxied);
       }
     });
-    server.on("error", (e) => fail(String(e)));
-    server.listen(PORT, "127.0.0.1", () =>
-      console.log(`Open http://127.0.0.1:${PORT}/ and wait for FINISHED`),
+    server.on("error", (e) =>
+      fail(
+        e.code == "EADDRINUSE"
+          ? `Port ${PORT} is in use by another program`
+          : String(e),
+      ),
     );
+    server.listen(PORT, "127.0.0.1", resolve);
   });
+  if (options.browser) {
+    console.log(
+      mode == "benchmark" ? "Measuring, takes a few minutes" : "Drawing",
+    );
+    const close = await openPage(url, mode);
+    await finished;
+    await close();
+  } else {
+    console.log(`Open ${url} and wait for FINISHED`);
+    await finished;
+  }
 }
 
 // ---- reading and drawing snapshots
@@ -243,7 +498,8 @@ function writeSheet(file, images, colorAt) {
 
 const pixel = (image, x, y) => parseInt(image.cols[x][y], 16);
 
-function captureDiff(nameA, nameB) {
+// prints what differs, and returns how many images do and how many only b has
+function captureDiff(nameA, nameB, listSame) {
   const a = load(nameA);
   const b = load(nameB);
   const names = [
@@ -251,11 +507,17 @@ function captureDiff(nameA, nameB) {
   ];
   const pairs = [];
   let different = 0;
+  let added = 0;
   for (const n of names) {
     const before = a.images[n];
     const after = b.images[n];
-    if (!before || !after || before.w != after.w || before.h != after.h) {
-      console.log(`${n.padEnd(22)} missing or a different size`);
+    if (!before) {
+      console.log(`${n.padEnd(22)} missing in ${nameA}`);
+      added++;
+      continue;
+    }
+    if (!after || before.w != after.w || before.h != after.h) {
+      console.log(`${n.padEnd(22)} missing in ${nameB} or a different size`);
       different++;
       continue;
     }
@@ -272,9 +534,10 @@ function captureDiff(nameA, nameB) {
     // triangle and pixel counts, a change there can be invisible
     const sameStats = a.stats[n] == b.stats[n];
     if (count > 0 || !sameStats) different++;
-    console.log(
-      n.padEnd(22) + (count ? ` ${count} pixels differ, ${first}` : " same"),
-    );
+    if (count > 0 || !sameStats || listSame)
+      console.log(
+        n.padEnd(22) + (count ? ` ${count} pixels differ, ${first}` : " same"),
+      );
     if (!sameStats) console.log(`  stats ${a.stats[n]}\n     -> ${b.stats[n]}`);
     pairs.push({ w: before.w, h: before.h, before, after });
   }
@@ -284,8 +547,7 @@ function captureDiff(nameA, nameB) {
       ? [255, 0, 255]
       : PALETTE[pixel(pair.after, x, y)].map((v) => v >> 2),
   );
-  console.log(`${names.length} images, ${different} with differences`);
-  process.exitCode = different ? 1 : 0;
+  return { total: names.length, different, added };
 }
 
 // ---- timings
@@ -364,35 +626,123 @@ function printTimes(names) {
 
 // ---- command line
 
+const buildScenes = (name, ref) => build(name, "scenes", ref);
+const buildBench = (name, ref) => build(`${name}_bench`, "benchmark", ref);
+
+async function capture(name, binary) {
+  await run(binary, path.join(OUT, `${name}.txt`), "scenes");
+  const images = Object.values(load(name).images);
+  writeSheet(path.join(OUT, `${name}.png`), images, (image, x, y) =>
+    PALETTE[pixel(image, x, y)],
+  );
+}
+
+async function bench(name, binary) {
+  await run(binary, path.join(OUT, `${name}_bench.txt`), "benchmark");
+}
+
+// or comparing a commit with itself would look like a pass
+function sameEngineNote(ref) {
+  const same = spawnSync("git", ["diff", "--quiet", ref, "--", "C3D_*.ts"], {
+    cwd: ROOT,
+  });
+  return same.status == 0
+    ? "NOTE: both versions have the same C3D_*.ts files. Use --ref with a commit from before your change"
+    : "";
+}
+
+// both before running either, so edits made during the run don't end up in it
+function buildBoth(buildOne, prefix, ref) {
+  const before = buildOne(`${prefix}_before`, ref);
+  const after = buildOne(`${prefix}_after`, null);
+  const note = sameEngineNote(ref);
+  console.log("Both versions are built, editing files is safe again");
+  return { before, after, note };
+}
+
+async function testVisual(ref) {
+  const { before, after, note } = buildBoth(buildScenes, "visual", ref);
+  await capture("visual_before", before);
+  await capture("visual_after", after);
+  const { total, different, added } = captureDiff(
+    "visual_before",
+    "visual_after",
+    false,
+  );
+  let verdict = `${different ? "FAIL" : "PASS"}: ${different} of ${total - added} images differ`;
+  if (added) verdict += `, ${added} new ones have nothing to compare with`;
+  console.log(verdict);
+  if (different)
+    console.log("If that's intended, check the .png files listed above");
+  if (note) console.log(note);
+  process.exitCode = different ? 1 : 0;
+}
+
+async function testSpeed(ref) {
+  const { before, after, note } = buildBoth(buildBench, "speed", ref);
+  await bench("speed_before", before);
+  await bench("speed_after", after);
+  printTimes(["speed_before", "speed_after"]);
+  console.log(
+    "Times are noisy: the same code has differed by 14% in score. Run it a few times before trusting a change",
+  );
+  if (note) console.log(note);
+}
+
 async function main() {
   const args = process.argv.slice(2);
+  const flag = (name) => {
+    const at = args.indexOf(name);
+    if (at >= 0) args.splice(at, 1);
+    return at >= 0;
+  };
+  options.headless = flag("--headless");
+  options.browser = !flag("--no-browser");
   let ref = null;
   const at = args.indexOf("--ref");
   if (at >= 0) ref = args.splice(at, 2)[1] || fail("--ref needs a commit");
   const [command, ...names] = args;
   const usage = "Usage: see the top of tools/snapshots/snapshots.js";
-  if (names.length == 0 || names.some((n) => !/^[\w-]+$/.test(n))) fail(usage);
+  const count = names.length;
+  const known = {
+    "test-visual": count == 0,
+    "test-speed": count == 0,
+    capture: count == 1,
+    bench: count == 1,
+    "capture-diff": count == 2,
+    "bench-diff": count >= 2,
+  };
+  if (!known[command] || names.some((n) => !/^[\w-]+$/.test(n))) fail(usage);
   fs.mkdirSync(OUT, { recursive: true });
-  const name = names[0];
-  if (command == "capture") {
-    await run(build(name, "scenes", ref), path.join(OUT, `${name}.txt`));
-    const images = Object.values(load(name).images);
-    writeSheet(path.join(OUT, `${name}.png`), images, (image, x, y) =>
-      PALETTE[pixel(image, x, y)],
-    );
-  } else if (command == "bench") {
-    await run(
-      build(`${name}_bench`, "benchmark", ref),
-      path.join(OUT, `${name}_bench.txt`),
-    );
-    printTimes([name]);
-  } else if (command == "capture-diff" && names.length == 2) {
-    captureDiff(names[0], names[1]);
-  } else if (command == "bench-diff" && names.length >= 2) {
+  if (command == "capture-diff") {
+    const { total, different, added } = captureDiff(names[0], names[1], true);
+    console.log(`${total} images, ${different + added} with differences`);
+    process.exitCode = different + added ? 1 : 0;
+    return;
+  }
+  if (command == "bench-diff") {
     printTimes(names);
-  } else {
-    fail(usage);
+    return;
+  }
+  checkMkc();
+  if (command.startsWith("test-")) ref = ref || "master";
+  if (ref) ref = resolveRef(ref);
+  await waitForTurn(command);
+  if (command == "test-visual") await testVisual(ref);
+  if (command == "test-speed") await testSpeed(ref);
+  if (command == "capture") await capture(names[0], buildScenes(names[0], ref));
+  if (command == "bench") {
+    await bench(names[0], buildBench(names[0], ref));
+    printTimes(names);
   }
 }
 
-main();
+process.on("exit", () => stopMkcServe());
+// without these the exit handler doesn't run
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"])
+  process.on(signal, () => process.exit(130));
+
+main().then(
+  () => stopMkcServe(), // it would keep this running
+  (e) => fail(e.stack),
+);

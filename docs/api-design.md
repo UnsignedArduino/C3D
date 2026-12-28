@@ -865,8 +865,8 @@ How lighting runs:
 - **Levels are stored × 16 and not clamped until `resolve`,** which also rounds them. That's why `level`
   is a `number[]`: a `Buffer` would stop at 255, a brightness of about 2.3 with 8 levels.
 - **Whole numbers in these loops make V8 throw away its optimized code** (simulator-performance.md §1).
-  `NUDGE` is a tiny offset that avoids them. Run the benchmark after any change to a light's pass, since
-  a slow version looks exactly the same on screen.
+  `NUDGE` is a tiny offset that avoids them. Run `pnpm test:speed` after any change to a light's pass,
+  since a slow version looks exactly the same on screen.
 - **The passes repeat each other on purpose.** Sharing the code that rebuilds a position or tests a
   shadow would take a function call per pixel, ~45 ns each or up to ~0.9 ms per light. `_addSpot` and
   `_addPoint` have 109 frame properties, so there's little room before the limit (§1).
@@ -1279,12 +1279,17 @@ because they look best on it. Apart from that, the order is flexible. Making spo
 
 ## 12. Benchmarking
 
-- **`tools/snapshots/snapshots.js` compares two versions of the engine**, pixel by pixel over fixed
-  scenes (`capture`, `capture-diff`) and by frame time (`bench`, `bench-diff`). It can
-  build any commit, so there are no stored baselines. The scenes are in `test_C3D_scenes.ts` and the benchmark is
-  `test_C3D_benchmark.ts`. Add a scene for anything new that draws, between `// #if ClassName`
-  and `// #endif` if it needs a class or enum that older commits don't have. A pure refactor or a
-  caching change should differ by 0 pixels.
+- **`pnpm test:visual` and `pnpm test:speed` compare the working tree with `master`**, or with the commit
+  given with `--ref`: pixel by pixel over fixed scenes, and by frame time. Both run
+  `tools/snapshots/snapshots.js`, which builds the older version itself, so there are no stored baselines.
+  Its separate steps (`capture`, `capture-diff`, `bench`, `bench-diff`) are for anything else, like comparing
+  three benchmarks. The scenes are in `test_C3D_scenes.ts` and the benchmark is `test_C3D_benchmark.ts`.
+- **Add a scene for anything new that draws,** between `// #if ClassName` and `// #endif` if it needs a class
+  or enum that older commits don't have. `test:visual` lists those as new instead of failing. A pure
+  refactor or a caching change should differ by 0 pixels.
+- **Frame times are noisy.** Comparing the same engine code twice in a cloud container gave -5% and +14% in
+  score, so only trust a change that shows up in several runs.
+  Only one test runs at a time on a computer, because two would slow each other down.
 - **The old benchmark scene is a worst case.** It has 1000 unit cubes in a ±5 box with the camera at
   z = 10, which gives ~112 covered pixels per triangle with ~93% of them z-rejected. It measures
   triangle setup and overdraw, not span throughput. Keep a second scene with fewer, larger triangles,

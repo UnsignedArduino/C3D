@@ -11,6 +11,9 @@ importers:
       '@biomejs/biome':
         specifier: 2.6.11
         version: 2.6.11
+      playwright-core:
+        specifier: 1.66.1
+        version: 1.66.1
 
 packages:
 
@@ -79,6 +82,11 @@ packages:
     cpu: [x64]
     os: [win32]
 
+  playwright-core@1.66.1:
+    resolution: {integrity: sha512-lP5efAl+gYWinAxY57w9Nmrx84KG5xTxwNkMp+wygEFVXHLLjSIoVqRqW0DgJlLcTdr4qOKjyiyMb3tLHxJBAg==}
+    engines: {node: '>=20'}
+    hasBin: true
+
 snapshots:
 
   '@biomejs/biome@2.6.11':
@@ -123,3 +131,5 @@ snapshots:
 
   '@biomejs/cli-win32-x64@2.6.11':
     optional: true
+
+  playwright-core@1.66.1: {}

@@ -3,9 +3,12 @@
   "private": true,
   "scripts": {
     "format": "biome format --write",
-    "format:check": "biome format"
+    "format:check": "biome format",
+    "test:visual": "node tools/snapshots/snapshots.js test-visual",
+    "test:speed": "node tools/snapshots/snapshots.js test-speed"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.11"
+    "@biomejs/biome": "2.6.11",
+    "playwright-core": "1.66.1"
   }
 }
