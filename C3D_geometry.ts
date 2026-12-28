@@ -384,6 +384,7 @@ namespace C3D {
     public project() {
       const vertexCount = this._vertexCount;
       const vertexBuf = this._vertexBuf;
+      const textured = this._uvs != null;
       const halfWidth = 0.5 * this._viewWidth;
       const halfWidthSub = halfWidth - 0.5 + NUDGE_XY;
       const halfHeight = 0.5 * this._viewHeight;
@@ -411,9 +412,11 @@ namespace C3D {
           vertexBuf[ii + 2] * invW + NUDGE_ZUV + (i + 1) * NUDGE_Z_STEP;
         // invW (for perspective correct UVs)
         vertexBuf[ii + 3] = invW + NUDGE_INVW;
-        // u and v are multiplied by invW
-        vertexBuf[ii + 4] = vertexBuf[ii + 4] * invW + NUDGE_ZUV;
-        vertexBuf[ii + 5] = vertexBuf[ii + 5] * invW + NUDGE_ZUV;
+        // u and v are multiplied by invW. otherwise nothing reads them
+        if (textured) {
+          vertexBuf[ii + 4] = vertexBuf[ii + 4] * invW + NUDGE_ZUV;
+          vertexBuf[ii + 5] = vertexBuf[ii + 5] * invW + NUDGE_ZUV;
+        }
       }
     }
 
