@@ -8,13 +8,16 @@ namespace C3D {
   //   per model  addFaces remembers which way every face points, in world space
   //   per frame  apply starts every pixel at ambient, then each light adds its share
   //              to the pixels it reaches. a blocked light just doesn't add.
-  //              suns without a shadow are added up per face along with ambient
+  //              suns without a shadow are added up per face along with ambient,
+  //              and if there's no other light, resolve reads that directly
   export class Lighting {
     public _faceBuf: number[] = []; // see FACE_STRIDE. face 0 means unlit
     public _faceCount: number = 1;
     public _firstFace: number = 0; // of the current model, or -1 if it's unlit
     // by face, the light it has before the per pixel passes
     private _faceLevels: number[] = [];
+    // whether gbuffer.level was filled this frame, for lights that differ per pixel
+    private _perPixel: boolean;
     private _normalMat: Mat3;
     private _pixelToWorld: Mat4;
     private _toMap: Mat4;
@@ -73,12 +76,17 @@ namespace C3D {
       camera: Camera,
       gbuffer: GBuffer,
     ) {
-      this._addFaceLevels(lights, shadowLights, ambient, gbuffer);
-      this._updatePixelToWorld(camera, gbuffer);
+      this._addFaceLevels(lights, shadowLights, ambient);
+      this._perPixel = false;
       for (const light of lights) {
         const shadowed = shadowLights.indexOf(light) >= 0;
         // already in the face levels
         if (light.type == LightType.Directional && !shadowed) continue;
+        if (!this._perPixel) {
+          this._perPixel = true;
+          this._fillLevels(gbuffer);
+          this._updatePixelToWorld(camera, gbuffer);
+        }
         // a point light has six maps, so _addPoint finds its own way to them
         if (shadowed && light.type != LightType.Point) {
           this._updateToMap(light._shadow);
@@ -99,7 +107,6 @@ namespace C3D {
       lights: Light[],
       shadowLights: Light[],
       ambient: number,
-      gbuffer: GBuffer,
     ) {
       const full = (ShadeTable.global.levels - 1) * 16;
       const base = Math.max(0, (ambient * full) | 0);
@@ -126,7 +133,11 @@ namespace C3D {
           if (facing > 0) faceLevels[i] += (facing * scale + 0.5) | 0;
         }
       }
+    }
 
+    // every pixel starts at its face's level
+    private _fillLevels(gbuffer: GBuffer) {
+      const faceLevels = this._faceLevels;
       const level = gbuffer.level;
       const faceId = gbuffer.faceId;
       const count = gbuffer.width * gbuffer.height;
@@ -503,6 +514,10 @@ namespace C3D {
 
     // once per frame, after everything that changes level
     public resolve(gbuffer: GBuffer, frameBuf: Buffer) {
+      if (!this._perPixel) {
+        this._resolveFaces(gbuffer, frameBuf);
+        return;
+      }
       const shadeTable = ShadeTable.global.table;
       const maxLevel = (shadeTable.length >> 4) - 1;
       const zBuf = gbuffer.depth;
@@ -517,6 +532,30 @@ namespace C3D {
           if (level < 0) level = 0; // lights can have a negative intensity
           frameBuf[j] = shadeTable[(level << 4) | baseBuf[j]];
         }
+      }
+    }
+
+    // resolve for when a face is equally bright all over, without gbuffer.level.
+    // anything else that changes level has to set _perPixel
+    private _resolveFaces(gbuffer: GBuffer, frameBuf: Buffer) {
+      const shadeTable = ShadeTable.global.table;
+      const maxLevel = (shadeTable.length >> 4) - 1;
+      // turn each face's level into where its row of the shade table starts
+      const rows = this._faceLevels;
+      const faceCount = this._faceCount;
+      for (let i = 0; i < faceCount; i++) {
+        let level = (rows[i] + 8) >> 4; // undo the x16, rounded
+        if (level > maxLevel) level = maxLevel;
+        if (level < 0) level = 0; // lights can have a negative intensity
+        rows[i] = level << 4;
+      }
+      const zBuf = gbuffer.depth;
+      const baseBuf = gbuffer.color;
+      const faceId = gbuffer.faceId;
+      const count = gbuffer.width * gbuffer.height;
+      for (let j = 0; j < count; j++) {
+        // 2 = background, already in frameBuf
+        if (zBuf[j] < 2) frameBuf[j] = shadeTable[rows[faceId[j]] | baseBuf[j]];
       }
     }
   }
