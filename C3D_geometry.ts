@@ -31,8 +31,10 @@ namespace C3D {
     // results
     public _vertexBuf: number[] = []; // x, y, z, w, u, v
     public _vertexCount: number = 0;
-    public _indicesBuf: number[] = []; // holds triangles, three indices into vertexBuf
-    public _faceBuf: number[] = []; // holds the original face index of each triangle
+    // set by clip, to its own arrays or, if nothing needed clipping, to the mesh's
+    // indices and _allFaces. only read them
+    public _indicesBuf: number[]; // holds triangles, three indices into vertexBuf
+    public _faceBuf: number[]; // holds the original face index of each triangle
     public _triangleCount: number = 0;
     // results of setup, one entry per triangle that survived culling
     public _triBuf: number[] = []; // see TRI_STRIDE
@@ -40,6 +42,10 @@ namespace C3D {
     public _cullType: number = 0; // 1 culls back faces, -1 front faces, 0 none
 
     private _clipCodeBuf: number[] = []; // holds clip codes for each vertex
+    private _anyOutside: boolean; // is any vertex outside any plane
+    private _clippedIndices: number[] = [];
+    private _clippedFaces: number[] = [];
+    private _allFaces: number[] = []; // 0, 1, 2, ... as long as any mesh needed
     // clipper scratch polygons, same vertex layout as vertexBuf. they never shrink,
     // the clipper keeps its own counts
     private _clipPolyA: number[] = [];
@@ -143,6 +149,7 @@ namespace C3D {
         m23 = e[14],
         m33 = e[15];
       const vertexCount = this._vertexCount;
+      let allCodes = 0;
       for (let i = 0; i < vertexCount; i++) {
         const x = positions[i * 3];
         const y = positions[i * 3 + 1];
@@ -179,6 +186,7 @@ namespace C3D {
           clipCode |= ClipPlane.Far;
         }
         clipCodeBuf[i] = clipCode;
+        allCodes |= clipCode;
       }
       // if the model is textured, copy over the UVs
       if (this._uvs != null) {
@@ -196,10 +204,24 @@ namespace C3D {
           vertexBuf[s + 5] = 0;
         }
       }
+      this._anyOutside = allCodes != 0;
     }
 
     public clip() {
-      let trianglesInput = 0;
+      const triangleCount = this._triangleCount;
+      this._trianglesInput += triangleCount;
+      // every triangle is a trivial accept, so the mesh's own indices will do
+      if (!this._anyOutside) {
+        const allFaces = this._allFaces;
+        for (let i = allFaces.length; i < triangleCount; i++) {
+          allFaces.push(i);
+        }
+        this._indicesBuf = this._indices;
+        this._faceBuf = allFaces;
+        this._trianglesTrivialAccept += triangleCount;
+        return;
+      }
+
       let trianglesTrivialReject = 0;
       let trianglesTrivialAccept = 0;
       let trianglesClipped = 0;
@@ -209,16 +231,16 @@ namespace C3D {
       const indices = this._indices;
       const vertexBuf = this._vertexBuf;
       const clipCodeBuf = this._clipCodeBuf;
-      const indicesBuf = this._indicesBuf;
-      const faceBuf = this._faceBuf;
+      const indicesBuf = this._clippedIndices;
+      const faceBuf = this._clippedFaces;
+      this._indicesBuf = indicesBuf;
+      this._faceBuf = faceBuf;
       // these two swap after every plane, which one is which doesn't matter
       let polyA = this._clipPolyA;
       let polyB = this._clipPolyB;
       let indicesBufCount = 0;
       let faceBufCount = 0;
       let vertexBufCount = this._vertexCount * VERTEX_STRIDE;
-      const triangleCount = this._triangleCount;
-      trianglesInput += triangleCount;
       for (let i = 0; i < triangleCount; i++) {
         const v0 = indices[i * 3];
         const v1 = indices[i * 3 + 1];
@@ -352,7 +374,6 @@ namespace C3D {
       this._triangleCount = (indicesBufCount / 3) | 0;
       this._vertexCount = (vertexBufCount / VERTEX_STRIDE) | 0;
 
-      this._trianglesInput += trianglesInput;
       this._trianglesTrivialReject += trianglesTrivialReject;
       this._trianglesTrivialAccept += trianglesTrivialAccept;
       this._trianglesClipped += trianglesClipped;
