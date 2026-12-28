@@ -7,11 +7,14 @@ namespace C3D {
   // brightness into colour.
   //   per model  addFaces remembers which way every face points, in world space
   //   per frame  apply starts every pixel at ambient, then each light adds its share
-  //              to the pixels it reaches. a blocked light just doesn't add
+  //              to the pixels it reaches. a blocked light just doesn't add.
+  //              suns without a shadow are added up per face along with ambient
   export class Lighting {
     public _faceBuf: number[] = []; // see FACE_STRIDE. face 0 means unlit
     public _faceCount: number = 1;
     public _firstFace: number = 0; // of the current model, or -1 if it's unlit
+    // by face, the light it has before the per pixel passes
+    private _faceLevels: number[] = [];
     private _normalMat: Mat3;
     private _pixelToWorld: Mat4;
     private _toMap: Mat4;
@@ -70,10 +73,12 @@ namespace C3D {
       camera: Camera,
       gbuffer: GBuffer,
     ) {
-      this._addAmbient(ambient, gbuffer);
+      this._addFaceLevels(lights, shadowLights, ambient, gbuffer);
       this._updatePixelToWorld(camera, gbuffer);
       for (const light of lights) {
         const shadowed = shadowLights.indexOf(light) >= 0;
+        // already in the face levels
+        if (light.type == LightType.Directional && !shadowed) continue;
         // a point light has six maps, so _addPoint finds its own way to them
         if (shadowed && light.type != LightType.Point) {
           this._updateToMap(light._shadow);
@@ -82,21 +87,50 @@ namespace C3D {
           this._addPoint(light as PointLight, shadowed, gbuffer);
         } else if (light.type == LightType.Spot) {
           this._addSpot(light as SpotLight, shadowed, gbuffer);
-        } else if (shadowed) {
-          this._addDirectionalWithShadow(light as DirectionalLight, gbuffer);
         } else {
-          this._addDirectional(light as DirectionalLight, gbuffer);
+          this._addDirectionalWithShadow(light as DirectionalLight, gbuffer);
         }
       }
     }
 
-    private _addAmbient(ambient: number, gbuffer: GBuffer) {
+    // ambient, and the suns without a shadow. they light all of a face the same, so
+    // that's worked out once per face and every pixel copies it
+    private _addFaceLevels(
+      lights: Light[],
+      shadowLights: Light[],
+      ambient: number,
+      gbuffer: GBuffer,
+    ) {
       const full = (ShadeTable.global.levels - 1) * 16;
       const base = Math.max(0, (ambient * full) | 0);
+      const faces = this._faceBuf;
+      const faceCount = this._faceCount;
+      const faceLevels = this._faceLevels;
+      // never shrinks, because background pixels keep face ids from older frames
+      while (faceLevels.length < faceCount) faceLevels.push(0);
+      faceLevels[0] = full; // unlit
+      for (let i = 1; i < faceCount; i++) faceLevels[i] = base;
+
+      for (const light of lights) {
+        if (light.type != LightType.Directional) continue;
+        if (shadowLights.indexOf(light) >= 0) continue;
+        const l = light.worldMatrix.e;
+        const inv = 1 / Math.sqrt(l[8] * l[8] + l[9] * l[9] + l[10] * l[10]);
+        const lx = l[8] * inv,
+          ly = l[9] * inv,
+          lz = l[10] * inv;
+        const scale = light.intensity * full;
+        for (let i = 1; i < faceCount; i++) {
+          const f = i * FACE_STRIDE;
+          const facing = faces[f] * lx + faces[f + 1] * ly + faces[f + 2] * lz;
+          if (facing > 0) faceLevels[i] += (facing * scale + 0.5) | 0;
+        }
+      }
+
       const level = gbuffer.level;
       const faceId = gbuffer.faceId;
       const count = gbuffer.width * gbuffer.height;
-      for (let j = 0; j < count; j++) level[j] = faceId[j] == 0 ? full : base;
+      for (let j = 0; j < count; j++) level[j] = faceLevels[faceId[j]];
     }
 
     // pixel and depth -> world, before the divide by w
@@ -124,28 +158,6 @@ namespace C3D {
       // from where the map was drawn, which Manual can leave behind
       const camera = shadow._maps[0].camera;
       this._toMap.multiplyAWithB(s, camera.viewProjectionMatrix);
-    }
-
-    private _addDirectional(light: DirectionalLight, gbuffer: GBuffer) {
-      const l = light.worldMatrix.e;
-      const inv = 1 / Math.sqrt(l[8] * l[8] + l[9] * l[9] + l[10] * l[10]);
-      const lx = l[8] * inv,
-        ly = l[9] * inv,
-        lz = l[10] * inv;
-      const scale = light.intensity * (ShadeTable.global.levels - 1) * 16;
-      const zBuf = gbuffer.depth;
-      const levelBuf = gbuffer.level;
-      const faceId = gbuffer.faceId;
-      const faces = this._faceBuf;
-      const count = gbuffer.width * gbuffer.height;
-      for (let j = 0; j < count; j++) {
-        if (zBuf[j] >= 2) continue; // background
-        const f = faceId[j] * FACE_STRIDE;
-        if (f == 0) continue; // unlit
-        const facing = faces[f] * lx + faces[f + 1] * ly + faces[f + 2] * lz;
-        if (facing <= 0) continue; // faces away
-        levelBuf[j] += (facing * scale + 0.5) | 0;
-      }
     }
 
     private _addDirectionalWithShadow(
