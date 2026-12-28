@@ -207,7 +207,7 @@ namespace C3D {
       ShadowPass.drawMap(shadow, index, target, x, y);
     }
 
-    // the first shadow light's map as a new image. kept for tools/snapshots,
+    // the first shadow light's map as a new image. kept for test_C3D_scenes,
     // which also has to build against versions without drawShadowMap
     public _drawShadowMap(): Image {
       return this._shadows.debugImage();

@@ -1,22 +1,34 @@
-// Fixed scenes for comparing two versions of the engine, see snapshots.js. They only
-// use the public API plus _drawShadowMap, so they build against older versions too.
-// Anything newer goes between #if and #endif, see snapshots.js.
-namespace Snapshots {
+// Fixed scenes that check what the engine draws. test.ts starts them in "scenes" mode.
+// They log every pixel, and "snapshots.js capture" and "capture-diff" compare those
+// between two versions of the engine, see tools/snapshots/snapshots.js. Nothing in here
+// can tell whether a picture is right.
+//
+// They only use the public API plus _drawShadowMap, so they build against older versions
+// too. Anything newer goes between "#if Name" and "#endif" comments, which snapshots.js
+// leaves out for versions without a class or enum of that name. They can't be nested.
+//
+// The very last line logged is C3D_SCENES_DONE, unless the simulator itself crashes.
+namespace C3DScenes {
   const HEX = "0123456789abcdef";
-  export const picture = image.create(160, 120);
-  export const renderer = new C3D.Renderer(picture);
+  let picture: Image; // what the renderer draws to, and what's logged
+  let display: Image; // the picture with text on top, what the player sees
+  let renderer: C3D.Renderer;
+
+  let counting = false; // only count the scenes, for the progress bar
+  let total = 0;
+  let done = 0;
 
   let seed = 1;
-  export function rnd(): number {
+  function rnd(): number {
     // Park-Miller, exact in doubles
     seed = (seed * 16807) % 2147483647;
     return seed / 2147483647;
   }
-  export function reseed(s: number) {
+  function reseed(s: number) {
     seed = s;
   }
 
-  export const letterTexture = img`
+  const letterTexture = img`
     2 2 2 2 2 2 2 4
     2 1 1 1 1 1 1 4
     2 1 f f f f 1 4
@@ -28,17 +40,17 @@ namespace Snapshots {
     2 1 1 1 1 1 1 4
     8 8 8 8 8 8 8 8
   `;
-  export const fenceTexture = img`
+  const fenceTexture = img`
     5 5 5 5
     5 . . 5
     5 . . 5
     5 5 5 5
   `;
-  export const checkerTexture = img`
+  const checkerTexture = img`
     1 c
     c 7
   `;
-  export const COLORS = [2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7];
+  const COLORS = [2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7];
 
   function dumpImage(name: string, im: Image) {
     console.log("SNAP " + name + " " + im.width + " " + im.height);
@@ -50,7 +62,28 @@ namespace Snapshots {
     console.log("END " + name);
   }
 
-  export function shoot(name: string, scene: C3D.Scene, cam: C3D.Camera) {
+  function showProgress(name: string) {
+    const font = image.font5;
+    display.drawImage(picture, 0, 0);
+    display.fillRect(0, 0, display.width, 8, 15);
+    display.print(name, 2, 1, 1, font);
+    const y = display.height - 10;
+    display.fillRect(0, y, display.width, 10, 15);
+    display.print(`scene ${done} of ${total}`, 2, y + 1, 1, font);
+    display.fillRect(
+      0,
+      display.height - 2,
+      (display.width * done) / total,
+      2,
+      7,
+    );
+  }
+
+  function shoot(name: string, scene: C3D.Scene, cam: C3D.Camera) {
+    if (counting) {
+      total++;
+      return;
+    }
     renderer.collectStats = true;
     // twice, so leftovers from the previous scene or frame would show up
     renderer.render(scene, cam);
@@ -77,15 +110,18 @@ namespace Snapshots {
           s.pixelsWritten,
         ].join(","),
     );
+    done++;
+    showProgress(name);
     pause(1);
   }
 
-  export function shootMap(name: string) {
+  function shootMap(name: string) {
+    if (counting) return;
     const m = renderer._drawShadowMap();
     if (m) dumpImage(name, m);
   }
 
-  export function makeSun(shadow: boolean): C3D.DirectionalLight {
+  function makeSun(shadow: boolean): C3D.DirectionalLight {
     const sun = new C3D.DirectionalLight();
     sun.position.set(-6, 9, -4);
     sun.lookAt(new C3D.Vec3(0, 0, 0));
@@ -97,7 +133,7 @@ namespace Snapshots {
   // up to 5 lights from different sides that add up to about full brightness, the
   // first `casting` of them with shadows. versions with a single shadow light only
   // use the last one
-  export function addLights(w: C3D.Scene, count: number, casting: number) {
+  function addLights(w: C3D.Scene, count: number, casting: number) {
     const from = [-6, 9, -4, 6, 9, -3, 1, 9, 6, -7, 6, 5, 7, 5, 6];
     for (let i = 0; i < count; i++) {
       const light = makeSun(i < casting);
@@ -109,11 +145,7 @@ namespace Snapshots {
   }
 
   // two lights, either of which can cast
-  export function pairScene(
-    w: C3D.Scene,
-    first: boolean,
-    second: boolean,
-  ): C3D.Scene {
+  function pairScene(w: C3D.Scene, first: boolean, second: boolean): C3D.Scene {
     const a = makeSun(first);
     a.intensity = 0.6;
     w.addChild(a);
@@ -127,7 +159,7 @@ namespace Snapshots {
   }
 
   // the scene from main.ts, frozen
-  export function mainScene(sun: C3D.DirectionalLight): C3D.Scene {
+  function mainScene(sun: C3D.DirectionalLight): C3D.Scene {
     const w = new C3D.Scene();
     w.background = 9;
     const cube = new C3D.Model(
@@ -173,7 +205,7 @@ namespace Snapshots {
     return w;
   }
 
-  export function cubes(
+  function cubes(
     count: number,
     spread: number,
     sun: C3D.DirectionalLight,
@@ -202,7 +234,7 @@ namespace Snapshots {
     return w;
   }
 
-  export function cam(
+  function cam(
     x: number,
     y: number,
     z: number,
@@ -218,7 +250,7 @@ namespace Snapshots {
   }
 
   // mirrored, unevenly scaled, unlit, opted-out and inside-out models
-  export function oddScene(sun: C3D.DirectionalLight): C3D.Scene {
+  function oddScene(sun: C3D.DirectionalLight): C3D.Scene {
     const w = new C3D.Scene();
     w.background = 0;
     const bg = image.create(100, 70);
@@ -258,7 +290,7 @@ namespace Snapshots {
   }
 
   // #if SpotLight
-  export function makeSpot(
+  function makeSpot(
     x: number,
     y: number,
     z: number,
@@ -274,7 +306,7 @@ namespace Snapshots {
 
   // a floor in small enough pieces to show the shape of a cone, with a few things
   // standing on it
-  export function spotScene(): C3D.Scene {
+  function spotScene(): C3D.Scene {
     const w = new C3D.Scene();
     w.background = 15;
     w.ambient = 0.1;
@@ -299,7 +331,7 @@ namespace Snapshots {
     return w;
   }
 
-  export function runSpots(view: C3D.Camera) {
+  function runSpots(view: C3D.Camera) {
     const soft = spotScene();
     soft.addChild(makeSpot(0, 4, 2, 0, -1, 0));
     shoot("spot_floor", soft, view);
@@ -337,7 +369,7 @@ namespace Snapshots {
   // #endif
 
   // #if SpotLightShadow
-  export function runSpotShadows(view: C3D.Camera) {
+  function runSpotShadows(view: C3D.Camera) {
     // the same as spot_floor, so only shadows may differ
     const soft = spotScene();
     const lamp = makeSpot(0, 4, 2, 0, -1, 0);
@@ -398,13 +430,13 @@ namespace Snapshots {
   // #endif
 
   // #if PointLight
-  export function makePoint(x: number, y: number, z: number): C3D.PointLight {
+  function makePoint(x: number, y: number, z: number): C3D.PointLight {
     const point = new C3D.PointLight();
     point.position.set(x, y, z);
     return point;
   }
 
-  export function runPoints(view: C3D.Camera) {
+  function runPoints(view: C3D.Camera) {
     // low, between the box and the ball, so they're lit on the sides facing it
     const low = spotScene();
     low.addChild(makePoint(0, 0.5, 0.5));
@@ -504,7 +536,7 @@ namespace Snapshots {
     return w;
   }
 
-  export function runPointShadows(view: C3D.Camera) {
+  function runPointShadows(view: C3D.Camera) {
     // the same as point_floor, so only shadows may differ
     const low = spotScene();
     const near = makePoint(0, 0.5, 0.5);
@@ -592,7 +624,246 @@ namespace Snapshots {
   }
   // #endif
 
-  export function runAll() {
+  // #if SpotLightShadow
+  // cylinders and cones, with the fewest sides they can have and with more
+  function runMeshes() {
+    const w = new C3D.Scene();
+    w.background = 9;
+    w.ambient = 0.4;
+    const meshes = [
+      C3D.Mesh.cylinder(0.8, 1.6, 10),
+      C3D.Mesh.cylinder(0.8, 1.6, 3),
+      C3D.Mesh.cone(0.8, 1.6, 10),
+      C3D.Mesh.cone(0.8, 1.6, 3),
+    ];
+    for (let i = 0; i < 8; i++) {
+      const m = new C3D.Model(
+        meshes[i % 4],
+        i < 4
+          ? new C3D.TextureMaterial(letterTexture)
+          : new C3D.SingleColorMaterial(i - 1),
+      );
+      m.position.set((i % 4) * 2 - 3, 0, i < 4 ? -1.5 : 1.5);
+      w.addChild(m);
+    }
+    const floor = new C3D.Model(
+      C3D.Mesh.plane(12, 12, 1, 1),
+      new C3D.SingleColorMaterial(1),
+    );
+    floor.position.set(0, -1, 0);
+    w.addChild(floor);
+    w.addChild(makeSun(true));
+    shoot("mesh_round", w, cam(-3, 5, -6, 0, -0.5, 0)); // from the sun's side
+    // the floor faces up, so it doesn't hide the caps from here
+    shoot("mesh_round_below", w, cam(-2, -6, -3, 0, 0, 0));
+  }
+
+  // a model on a model on an arm, a spot light on another arm, and a camera on a
+  // third one. returns the arms, then the things
+  // on them with the camera last
+  function addArms(w: C3D.Scene): C3D.Object3D[] {
+    const arm = new C3D.Object3D();
+    arm.position.set(-0.5, 0.5, 0);
+    arm.rotation.setFromEuler(0.1, 0.6, 0.2);
+    w.addChild(arm);
+    const box = new C3D.Model(
+      C3D.Mesh.box(1, 1, 1),
+      new C3D.FaceColorMaterial(COLORS),
+    );
+    box.position.set(1.2, 0, 0.3);
+    box.rotation.setFromEuler(0, 0.4, 0);
+    arm.addChild(box);
+    const cone = new C3D.Model(
+      C3D.Mesh.cone(0.5, 1, 8),
+      new C3D.SingleColorMaterial(4),
+    );
+    cone.position.set(0, 1.1, 0);
+    cone.rotation.setFromEuler(0.3, 0, 0);
+    box.addChild(cone);
+
+    const lampArm = new C3D.Object3D();
+    lampArm.position.set(0, 4, 0);
+    lampArm.rotation.setFromEuler(0, 0.5, 0);
+    w.addChild(lampArm);
+    const lamp = makeSpot(0, 0, 2, 0, -5, 0);
+    lamp.castShadow = true;
+    lampArm.addChild(lamp);
+
+    const cameraArm = new C3D.Object3D();
+    cameraArm.rotation.setFromEuler(0, 0.3, 0);
+    w.addChild(cameraArm);
+    const camera = cam(3, 4, 6, 0, -1, 0);
+    cameraArm.addChild(camera);
+    return [arm, lampArm, cameraArm, cone, box, lamp, camera];
+  }
+
+  function runParents() {
+    // has to match: the same things on arms, and then directly in the scene
+    for (let flat = 0; flat < 2; flat++) {
+      const w = spotScene();
+      const things = addArms(w);
+      if (flat) {
+        w.updateWorldMatrix();
+        for (let i = 3; i < 7; i++) things[i].attachToParent(w);
+      }
+      const camera = things[6] as C3D.PerspectiveCamera;
+      shoot(flat ? "parent_flat" : "parent_arms", w, camera);
+    }
+    // each pair has to match: only an arm is moved after the first frame, and what's
+    // on it has to follow, shadows included
+    const names = ["parent_models", "parent_light", "parent_camera"];
+    for (let i = 0; i < 3; i++) {
+      for (let fresh = 0; fresh < 2; fresh++) {
+        const w = spotScene();
+        const things = addArms(w);
+        const camera = things[6] as C3D.PerspectiveCamera;
+        if (!fresh) renderer.render(w, camera);
+        things[i].position.x += 0.8;
+        things[i].rotation.setFromEuler(0, -0.4, 0);
+        shoot(names[i] + (fresh ? "_moved_fresh" : "_moved"), w, camera);
+      }
+    }
+  }
+
+  function makeCaster(spot: boolean): C3D.Light {
+    const light: C3D.Light = spot
+      ? makeSpot(0, 4, 2, 0, -1, 0)
+      : makeSun(false);
+    light.castShadow = true;
+    return light;
+  }
+
+  // when shadow maps are redrawn. runPointShadows has the same for point lights
+  function runShadowUpdates(view: C3D.Camera) {
+    for (let kind = 0; kind < 2; kind++) {
+      const name = kind ? "spot" : "sun";
+      // each pair has to match: one changed after the first frame, one new
+      for (let fresh = 0; fresh < 2; fresh++) {
+        const end = fresh ? "_fresh" : "";
+        const model = spotScene();
+        model.addChild(makeCaster(kind == 1));
+        if (!fresh) renderer.render(model, view);
+        model.children[1].position.set(-0.5, 0.3, 1);
+        model.children[2].visible = false;
+        shoot(name + "_model_moved" + end, model, view);
+
+        const lit = spotScene();
+        const light = makeCaster(kind == 1);
+        lit.addChild(light);
+        if (!fresh) renderer.render(lit, view);
+        light.position.set(2, 4, 1);
+        light.lookAt(new C3D.Vec3(0, -1, 0));
+        shoot(name + "_light_moved" + end, lit, view);
+      }
+    }
+
+    // Manual keeps the shadow where the box was, until needsUpdate. after that it
+    // has to match sun_model_moved
+    const manual = spotScene();
+    const sun = makeSun(true);
+    sun.shadow.update = C3D.ShadowUpdate.Manual;
+    manual.addChild(sun);
+    renderer.render(manual, view);
+    manual.children[1].position.set(-0.5, 0.3, 1);
+    manual.children[2].visible = false;
+    shoot("manual_stale", manual, view);
+    sun.shadow.needsUpdate = true;
+    shoot("manual_updated", manual, view);
+
+    // a mesh edited in place, which OnChange can't detect. all but "stale" have to
+    // match
+    const names = [
+      "edit_fresh",
+      "edit_everyframe",
+      "edit_updated",
+      "edit_stale",
+    ];
+    for (let i = 0; i < 4; i++) {
+      const w = spotScene();
+      const light = makeSun(true);
+      if (i == 1) light.shadow.update = C3D.ShadowUpdate.EveryFrame;
+      w.addChild(light);
+      if (i > 0) renderer.render(w, view);
+      const mesh = (w.children[1] as C3D.Model).mesh;
+      for (let j = 1; j < mesh.positions.length; j += 3) mesh.positions[j] *= 3;
+      mesh.computeFaceNormals();
+      mesh.computeBoundingRadius();
+      if (i == 2) light.shadow.needsUpdate = true;
+      shoot(names[i], w, view);
+    }
+  }
+
+  function runShadowSettings(view: C3D.Camera) {
+    // has to match main_high_sun
+    renderer.shadows = false;
+    shoot("shadows_off", mainScene(makeSun(true)), view);
+    renderer.shadows = true;
+
+    // surfaces must not shadow themselves even without any bias, because Lighting
+    // allows for their slope. with too much, shadows shrink away from what casts them.
+    // slopeBias does nothing for spot lights
+    for (let kind = 0; kind < 2; kind++) {
+      for (let much = 0; much < 2; much++) {
+        const w = spotScene();
+        const light = makeCaster(kind == 1);
+        light._shadow.bias = much ? (kind ? 0.3 : 0.05) : 0;
+        light._shadow.slopeBias = much ? 4 : 0;
+        w.addChild(light);
+        const name =
+          (kind ? "spot" : "sun") + (much ? "_much_bias" : "_no_bias");
+        shoot(name, w, view);
+      }
+    }
+
+    // following the view camera, but only up close
+    const follow = new C3D.DirectionalLight();
+    follow.position.set(-6, 9, -4);
+    follow.lookAt(new C3D.Vec3(0, 0, 0));
+    follow.castShadow = true;
+    follow.shadow.distance = 8;
+    shoot("fit_short_distance", mainScene(follow), view);
+    shootMap("fit_short_distance_map");
+  }
+
+  function runRamps(view: C3D.Camera) {
+    const table = C3D.ShadeTable.global;
+    table.setRamp(1, [15, 14, 2, 4, 1]);
+    table.setRamp(7, [2, 7]);
+    shoot("ramp_custom", mainScene(makeSun(true)), view);
+    // has to match main_high_shadow
+    table.resetToDefault();
+    shoot("ramp_reset", mainScene(makeSun(true)), view);
+  }
+  // #endif
+
+  // #if PointLightShadow
+  function runDrawShadowMap(view: C3D.Camera) {
+    // the second light's map, over something, and partly outside the image
+    const w = spotScene();
+    w.addChild(makeSun(true));
+    const spot = makeCaster(true);
+    spot._shadow.mapSize = 64;
+    w.addChild(spot);
+    const point = makePoint(0, 0.5, 0.5);
+    point.castShadow = true;
+    point.shadow.mapSize = 48;
+    w.addChild(point);
+    if (counting) return;
+    renderer.render(w, view);
+    const over = image.create(100, 60);
+    over.fill(9);
+    renderer.drawShadowMap(spot, over, 50, -10);
+    dumpImage("draw_map_spot", over);
+    // has to match point_shadow_floor_map
+    const sides = image.create(144, 96);
+    for (let i = 0; i < 6; i++) {
+      renderer.drawShadowMap(point, sides, (i % 3) * 48, i < 3 ? 0 : 48, i);
+    }
+    dumpImage("draw_map_point", sides);
+  }
+  // #endif
+
+  function runAll() {
     const front = cam(0, 0, 5, 0, 0, 0);
     const high = cam(4, 5, 6, 0, -1, 0);
     const low = cam(0, -1.7, 3, -1, -1.2, -3); // near-plane clipping
@@ -691,10 +962,48 @@ namespace Snapshots {
     // #if PointLightShadow
     runPointShadows(high);
     // #endif
+    // #if SpotLightShadow
+    runMeshes();
+    runParents();
+    runShadowUpdates(high);
+    runShadowSettings(high);
+    runRamps(high);
+    // #endif
+    // #if PointLightShadow
+    runDrawShadowMap(high);
+    // #endif
 
     // back to unshadowed after shadowed and wireframe frames
     shoot("after_all", mainScene(makeSun(false)), front);
+  }
 
-    console.log("ALLDONE");
+  function showEnd(title: string, color: number, message: string) {
+    display.fill(15);
+    display.printCenter(title, 40, color);
+    display.printCenter(message, 60, 1, image.font5);
+  }
+
+  export function start() {
+    // a scene of its own, like the benchmark
+    game.pushScene();
+    game.stats = false;
+    picture = image.create(160, 120);
+    display = image.create(160, 120);
+    scene.setBackgroundImage(display);
+    renderer = new C3D.Renderer(picture);
+    control.runInParallel(() => {
+      pause(500);
+      try {
+        counting = true;
+        runAll();
+        counting = false;
+        runAll();
+        showEnd("ALL SCENES DRAWN", 7, `${done} scenes in the console`);
+      } catch (e) {
+        console.log(`EXCEPTION ${e}`);
+        showEnd("SCENES FAILED", 2, `${e}`);
+      }
+      console.log("C3D_SCENES_DONE");
+    });
   }
 }

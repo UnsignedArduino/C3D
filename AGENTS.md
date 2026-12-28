@@ -7,8 +7,8 @@ This file provides guidance to AI coding agents when working with code in this r
 C3D is a MakeCode Arcade extension: a general-purpose 3D engine (namespace `C3D`) targeting the pxt
 Arcade simulator's 160×120, 16-colour screen. Engine source lives in `C3D_*.ts` files at the root of
 the repo, not in a `src/` split. Whenever a `C3D_*.ts` file is created, renamed, or deleted, update
-`pxt.json`'s `files` list to match. `test.ts` is the current manual testing/coding scratch area (see its
-role below). `main.ts` is empty; don't put test code there.
+`pxt.json`'s `files` list to match, or `testFiles` for `test_C3D_*.ts`. `test.ts` starts the tests (see
+their role below). `main.ts` is empty; don't put test code there.
 It's built and edited primarily through the MakeCode web editor (import via
 `https://github.com/unsignedarduino/C3D`), with `mkc` CLI as the local alternative.
 [docs/old_main.ts](docs/old_main.ts) is the old renderer code that this engine's design was built
@@ -48,8 +48,10 @@ it. Needs `mkc serve` running and a browser to open the URL that `capture` and `
 ```bash
 node tools/snapshots/snapshots.js capture before --ref master   # fixed scenes, from a commit
 node tools/snapshots/snapshots.js capture after                 # same, from the working tree
-node tools/snapshots/snapshots.js diff before after             # exits 1 if any pixel or count differs
-node tools/snapshots/snapshots.js bench after                   # frame times; compare with `times`
+node tools/snapshots/snapshots.js capture-diff before after     # exits 1 if any pixel or count differs
+node tools/snapshots/snapshots.js bench before --ref master     # test_C3D_benchmark.ts, 1-2 min
+node tools/snapshots/snapshots.js bench after
+node tools/snapshots/snapshots.js bench-diff before after       # times next to each other, and the change in %
 node tools/count_frame_properties.js                            # after a build, flags functions near 128
 ```
 
@@ -59,10 +61,13 @@ GitHub runs `pnpm format:check` on every pull request and push to `master`.
 
 `tools/` isn't in `pxt.json`, so it never ships with the extension.
 
-`test.ts` is where local-only manual test, demo and benchmark code goes — per `pxt.json`'s `testFiles`, it
-never ships with the extension. `tsconfig.json` targets ES5 with `noImplicitAny` on but
-`strictNullChecks`/`strictPropertyInitialization` off; output goes to `built/` (gitignored except
-what's checked in).
+`test.ts` is the entry point for all test code, and its `C3D_TEST_MODE` picks what runs: `"benchmark"` (the
+default) runs `test_C3D_benchmark.ts`, and `"scenes"` runs the correctness scenes in `test_C3D_scenes.ts`.
+`snapshots.js` runs these same files and sets the mode in its own builds, so leave the default committed. All
+three are in `pxt.json`'s `testFiles`, so they never ship with the extension.
+
+`tsconfig.json` targets ES5 with `noImplicitAny` on but `strictNullChecks`/`strictPropertyInitialization`
+off; output goes to `built/` (gitignored except what's checked in).
 
 ## Architecture
 

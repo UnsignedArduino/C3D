@@ -21,6 +21,8 @@
         "assets.json"
     ],
     "testFiles": [
+        "test_C3D_benchmark.ts",
+        "test_C3D_scenes.ts",
         "test.ts"
     ],
     "targetVersions": {
