@@ -28,7 +28,22 @@ namespace C3D {
 
     // the others are only read where depth says something was drawn
     public clear() {
-      this.depth.fill(2); // infinitely far away
+      const depth = this.depth;
+      const size = this.width * this.height;
+      // depth.fill is a plain TypeScript loop in pxt, so unroll it to go through the
+      // loop dispatch less often. 2 is infinitely far away
+      let i = 0;
+      for (; i < size - 7; i += 8) {
+        depth[i] = 2;
+        depth[i + 1] = 2;
+        depth[i + 2] = 2;
+        depth[i + 3] = 2;
+        depth[i + 4] = 2;
+        depth[i + 5] = 2;
+        depth[i + 6] = 2;
+        depth[i + 7] = 2;
+      }
+      for (; i < size; i++) depth[i] = 2;
     }
   }
 
