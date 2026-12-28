@@ -6,6 +6,7 @@ namespace C3D {
   //   v0x v0y v0z  v1x v1y  dzdx dzdy
   //   dy/dx of the long edge (v0 to v2) and both short ones (v0 to v1, v1 to v2)
   //   ax ay bx by  twice the signed area (for the gradients of other attributes)
+  // A triangle with no pixel columns (start >= end) has nothing written here
   export const TRI_STRIDE = 15;
   // Layout of _triIntBuf, per triangle. Kept apart from the decimals because V8
   // stores whole numbers differently (simulator-performance.md §1):
@@ -434,6 +435,10 @@ namespace C3D {
       const triangleCount = this._triangleCount;
       const cullType = this._cullType;
       const width = this._viewWidth;
+      // skipped triangles would leave holes, which make the array slow to read
+      while (triBuf.length < triangleCount * TRI_STRIDE) {
+        triBuf.push(NUDGE_ZUV);
+      }
       let count = 0;
       for (let i = 0; i < triangleCount; i++) {
         let o0 = indicesBuf[i * 3] * VERTEX_STRIDE;
@@ -473,19 +478,8 @@ namespace C3D {
           o1 = tmp;
         }
         v0x = vertexBuf[o0];
-        v0y = vertexBuf[o0 + 1];
-        const v0z = vertexBuf[o0 + 2];
         v1x = vertexBuf[o1];
-        v1y = vertexBuf[o1 + 1];
         v2x = vertexBuf[o2];
-        v2y = vertexBuf[o2 + 1];
-        const ax = v1x - v0x;
-        const ay = v1y - v0y;
-        const az = vertexBuf[o1 + 2] - v0z;
-        const bx = v2x - v0x;
-        const by = v2y - v0y;
-        const bz = vertexBuf[o2 + 2] - v0z;
-        area2 = ax * by - bx * ay;
 
         // | 0 turns a -0 into 0, which isn't a whole number to V8
         const startX = Math.ceil(v0x) | 0;
@@ -500,22 +494,38 @@ namespace C3D {
         triIntBuf[n + 5] = o1;
         triIntBuf[n + 6] = o2;
 
-        const f = count * TRI_STRIDE;
-        triBuf[f] = v0x;
-        triBuf[f + 1] = v0y;
-        triBuf[f + 2] = v0z;
-        triBuf[f + 3] = v1x;
-        triBuf[f + 4] = v1y;
-        triBuf[f + 5] = (az * by - ay * bz) / area2;
-        triBuf[f + 6] = (ax * bz - az * bx) / area2;
-        triBuf[f + 7] = (v2y - v0y) / (v2x - v0x);
-        triBuf[f + 8] = (v1y - v0y) / (v1x - v0x);
-        triBuf[f + 9] = (v2y - v1y) / (v2x - v1x);
-        triBuf[f + 10] = ax;
-        triBuf[f + 11] = ay;
-        triBuf[f + 12] = bx;
-        triBuf[f + 13] = by;
-        triBuf[f + 14] = area2;
+        // a triangle that falls between two columns covers no pixels. the
+        // rasterizers still get it, for the stats, but never use the rest
+        if (startX < endX) {
+          v0y = vertexBuf[o0 + 1];
+          const v0z = vertexBuf[o0 + 2];
+          v1y = vertexBuf[o1 + 1];
+          v2y = vertexBuf[o2 + 1];
+          const ax = v1x - v0x;
+          const ay = v1y - v0y;
+          const az = vertexBuf[o1 + 2] - v0z;
+          const bx = v2x - v0x;
+          const by = v2y - v0y;
+          const bz = vertexBuf[o2 + 2] - v0z;
+          area2 = ax * by - bx * ay;
+
+          const f = count * TRI_STRIDE;
+          triBuf[f] = v0x;
+          triBuf[f + 1] = v0y;
+          triBuf[f + 2] = v0z;
+          triBuf[f + 3] = v1x;
+          triBuf[f + 4] = v1y;
+          triBuf[f + 5] = (az * by - ay * bz) / area2;
+          triBuf[f + 6] = (ax * bz - az * bx) / area2;
+          triBuf[f + 7] = (v2y - v0y) / (v2x - v0x);
+          triBuf[f + 8] = (v1y - v0y) / (v1x - v0x);
+          triBuf[f + 9] = (v2y - v1y) / (v2x - v1x);
+          triBuf[f + 10] = ax;
+          triBuf[f + 11] = ay;
+          triBuf[f + 12] = bx;
+          triBuf[f + 13] = by;
+          triBuf[f + 14] = area2;
+        }
         count++;
       }
       this._trianglesCulled += triangleCount - count;
