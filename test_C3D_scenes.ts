@@ -624,6 +624,245 @@ namespace C3DScenes {
   }
   // #endif
 
+  // #if SpotLightShadow
+  // cylinders and cones, with the fewest sides they can have and with more
+  function runMeshes() {
+    const w = new C3D.Scene();
+    w.background = 9;
+    w.ambient = 0.4;
+    const meshes = [
+      C3D.Mesh.cylinder(0.8, 1.6, 10),
+      C3D.Mesh.cylinder(0.8, 1.6, 3),
+      C3D.Mesh.cone(0.8, 1.6, 10),
+      C3D.Mesh.cone(0.8, 1.6, 3),
+    ];
+    for (let i = 0; i < 8; i++) {
+      const m = new C3D.Model(
+        meshes[i % 4],
+        i < 4
+          ? new C3D.TextureMaterial(letterTexture)
+          : new C3D.SingleColorMaterial(i - 1),
+      );
+      m.position.set((i % 4) * 2 - 3, 0, i < 4 ? -1.5 : 1.5);
+      w.addChild(m);
+    }
+    const floor = new C3D.Model(
+      C3D.Mesh.plane(12, 12, 1, 1),
+      new C3D.SingleColorMaterial(1),
+    );
+    floor.position.set(0, -1, 0);
+    w.addChild(floor);
+    w.addChild(makeSun(true));
+    shoot("mesh_round", w, cam(-3, 5, -6, 0, -0.5, 0)); // from the sun's side
+    // the floor faces up, so it doesn't hide the caps from here
+    shoot("mesh_round_below", w, cam(-2, -6, -3, 0, 0, 0));
+  }
+
+  // a model on a model on an arm, a spot light on another arm, and a camera on a
+  // third one. returns the arms, then the things
+  // on them with the camera last
+  function addArms(w: C3D.Scene): C3D.Object3D[] {
+    const arm = new C3D.Object3D();
+    arm.position.set(-0.5, 0.5, 0);
+    arm.rotation.setFromEuler(0.1, 0.6, 0.2);
+    w.addChild(arm);
+    const box = new C3D.Model(
+      C3D.Mesh.box(1, 1, 1),
+      new C3D.FaceColorMaterial(COLORS),
+    );
+    box.position.set(1.2, 0, 0.3);
+    box.rotation.setFromEuler(0, 0.4, 0);
+    arm.addChild(box);
+    const cone = new C3D.Model(
+      C3D.Mesh.cone(0.5, 1, 8),
+      new C3D.SingleColorMaterial(4),
+    );
+    cone.position.set(0, 1.1, 0);
+    cone.rotation.setFromEuler(0.3, 0, 0);
+    box.addChild(cone);
+
+    const lampArm = new C3D.Object3D();
+    lampArm.position.set(0, 4, 0);
+    lampArm.rotation.setFromEuler(0, 0.5, 0);
+    w.addChild(lampArm);
+    const lamp = makeSpot(0, 0, 2, 0, -5, 0);
+    lamp.castShadow = true;
+    lampArm.addChild(lamp);
+
+    const cameraArm = new C3D.Object3D();
+    cameraArm.rotation.setFromEuler(0, 0.3, 0);
+    w.addChild(cameraArm);
+    const camera = cam(3, 4, 6, 0, -1, 0);
+    cameraArm.addChild(camera);
+    return [arm, lampArm, cameraArm, cone, box, lamp, camera];
+  }
+
+  function runParents() {
+    // has to match: the same things on arms, and then directly in the scene
+    for (let flat = 0; flat < 2; flat++) {
+      const w = spotScene();
+      const things = addArms(w);
+      if (flat) {
+        w.updateWorldMatrix();
+        for (let i = 3; i < 7; i++) things[i].attachToParent(w);
+      }
+      const camera = things[6] as C3D.PerspectiveCamera;
+      shoot(flat ? "parent_flat" : "parent_arms", w, camera);
+    }
+    // each pair has to match: only an arm is moved after the first frame, and what's
+    // on it has to follow, shadows included
+    const names = ["parent_models", "parent_light", "parent_camera"];
+    for (let i = 0; i < 3; i++) {
+      for (let fresh = 0; fresh < 2; fresh++) {
+        const w = spotScene();
+        const things = addArms(w);
+        const camera = things[6] as C3D.PerspectiveCamera;
+        if (!fresh) renderer.render(w, camera);
+        things[i].position.x += 0.8;
+        things[i].rotation.setFromEuler(0, -0.4, 0);
+        shoot(names[i] + (fresh ? "_moved_fresh" : "_moved"), w, camera);
+      }
+    }
+  }
+
+  function makeCaster(spot: boolean): C3D.Light {
+    const light: C3D.Light = spot
+      ? makeSpot(0, 4, 2, 0, -1, 0)
+      : makeSun(false);
+    light.castShadow = true;
+    return light;
+  }
+
+  // when shadow maps are redrawn. runPointShadows has the same for point lights
+  function runShadowUpdates(view: C3D.Camera) {
+    for (let kind = 0; kind < 2; kind++) {
+      const name = kind ? "spot" : "sun";
+      // each pair has to match: one changed after the first frame, one new
+      for (let fresh = 0; fresh < 2; fresh++) {
+        const end = fresh ? "_fresh" : "";
+        const model = spotScene();
+        model.addChild(makeCaster(kind == 1));
+        if (!fresh) renderer.render(model, view);
+        model.children[1].position.set(-0.5, 0.3, 1);
+        model.children[2].visible = false;
+        shoot(name + "_model_moved" + end, model, view);
+
+        const lit = spotScene();
+        const light = makeCaster(kind == 1);
+        lit.addChild(light);
+        if (!fresh) renderer.render(lit, view);
+        light.position.set(2, 4, 1);
+        light.lookAt(new C3D.Vec3(0, -1, 0));
+        shoot(name + "_light_moved" + end, lit, view);
+      }
+    }
+
+    // Manual keeps the shadow where the box was, until needsUpdate. after that it
+    // has to match sun_model_moved
+    const manual = spotScene();
+    const sun = makeSun(true);
+    sun.shadow.update = C3D.ShadowUpdate.Manual;
+    manual.addChild(sun);
+    renderer.render(manual, view);
+    manual.children[1].position.set(-0.5, 0.3, 1);
+    manual.children[2].visible = false;
+    shoot("manual_stale", manual, view);
+    sun.shadow.needsUpdate = true;
+    shoot("manual_updated", manual, view);
+
+    // a mesh edited in place, which OnChange can't detect. all but "stale" have to
+    // match
+    const names = [
+      "edit_fresh",
+      "edit_everyframe",
+      "edit_updated",
+      "edit_stale",
+    ];
+    for (let i = 0; i < 4; i++) {
+      const w = spotScene();
+      const light = makeSun(true);
+      if (i == 1) light.shadow.update = C3D.ShadowUpdate.EveryFrame;
+      w.addChild(light);
+      if (i > 0) renderer.render(w, view);
+      const mesh = (w.children[1] as C3D.Model).mesh;
+      for (let j = 1; j < mesh.positions.length; j += 3) mesh.positions[j] *= 3;
+      mesh.computeFaceNormals();
+      mesh.computeBoundingRadius();
+      if (i == 2) light.shadow.needsUpdate = true;
+      shoot(names[i], w, view);
+    }
+  }
+
+  function runShadowSettings(view: C3D.Camera) {
+    // has to match main_high_sun
+    renderer.shadows = false;
+    shoot("shadows_off", mainScene(makeSun(true)), view);
+    renderer.shadows = true;
+
+    // surfaces must not shadow themselves even without any bias, because Lighting
+    // allows for their slope. with too much, shadows shrink away from what casts them.
+    // slopeBias does nothing for spot lights
+    for (let kind = 0; kind < 2; kind++) {
+      for (let much = 0; much < 2; much++) {
+        const w = spotScene();
+        const light = makeCaster(kind == 1);
+        light._shadow.bias = much ? (kind ? 0.3 : 0.05) : 0;
+        light._shadow.slopeBias = much ? 4 : 0;
+        w.addChild(light);
+        const name =
+          (kind ? "spot" : "sun") + (much ? "_much_bias" : "_no_bias");
+        shoot(name, w, view);
+      }
+    }
+
+    // following the view camera, but only up close
+    const follow = new C3D.DirectionalLight();
+    follow.position.set(-6, 9, -4);
+    follow.lookAt(new C3D.Vec3(0, 0, 0));
+    follow.castShadow = true;
+    follow.shadow.distance = 8;
+    shoot("fit_short_distance", mainScene(follow), view);
+    shootMap("fit_short_distance_map");
+  }
+
+  function runRamps(view: C3D.Camera) {
+    const table = C3D.ShadeTable.global;
+    table.setRamp(1, [15, 14, 2, 4, 1]);
+    table.setRamp(7, [2, 7]);
+    shoot("ramp_custom", mainScene(makeSun(true)), view);
+    // has to match main_high_shadow
+    table.resetToDefault();
+    shoot("ramp_reset", mainScene(makeSun(true)), view);
+  }
+  // #endif
+
+  // #if PointLightShadow
+  function runDrawShadowMap(view: C3D.Camera) {
+    // the second light's map, over something, and partly outside the image
+    const w = spotScene();
+    w.addChild(makeSun(true));
+    const spot = makeCaster(true);
+    spot._shadow.mapSize = 64;
+    w.addChild(spot);
+    const point = makePoint(0, 0.5, 0.5);
+    point.castShadow = true;
+    point.shadow.mapSize = 48;
+    w.addChild(point);
+    if (counting) return;
+    renderer.render(w, view);
+    const over = image.create(100, 60);
+    over.fill(9);
+    renderer.drawShadowMap(spot, over, 50, -10);
+    dumpImage("draw_map_spot", over);
+    // has to match point_shadow_floor_map
+    const sides = image.create(144, 96);
+    for (let i = 0; i < 6; i++) {
+      renderer.drawShadowMap(point, sides, (i % 3) * 48, i < 3 ? 0 : 48, i);
+    }
+    dumpImage("draw_map_point", sides);
+  }
+  // #endif
+
   function runAll() {
     const front = cam(0, 0, 5, 0, 0, 0);
     const high = cam(4, 5, 6, 0, -1, 0);
@@ -722,6 +961,16 @@ namespace C3DScenes {
     // #endif
     // #if PointLightShadow
     runPointShadows(high);
+    // #endif
+    // #if SpotLightShadow
+    runMeshes();
+    runParents();
+    runShadowUpdates(high);
+    runShadowSettings(high);
+    runRamps(high);
+    // #endif
+    // #if PointLightShadow
+    runDrawShadowMap(high);
     // #endif
 
     // back to unshadowed after shadowed and wireframe frames
