@@ -135,8 +135,10 @@ namespace C3D {
       for (let i = 0; i < triangleCount; i++) {
         const n = i * TRI_INT_STRIDE;
         const start = triIntBuf[n + 1];
-        const middle = triIntBuf[n + 2];
         const end = triIntBuf[n + 3];
+        // small triangles often cover no column, so skip the rest of the setup
+        if (start >= end) continue;
+        const middle = triIntBuf[n + 2];
         const f = i * TRI_STRIDE;
         const v0x = triBuf[f];
         const v0y = triBuf[f + 1];
@@ -216,8 +218,10 @@ namespace C3D {
       for (let i = 0; i < triangleCount; i++) {
         const n = i * TRI_INT_STRIDE;
         const start = triIntBuf[n + 1];
-        const middle = triIntBuf[n + 2];
         const end = triIntBuf[n + 3];
+        // small triangles often cover no column, so skip the rest of the setup
+        if (start >= end) continue;
+        const middle = triIntBuf[n + 2];
         const f = i * TRI_STRIDE;
         const v0x = triBuf[f];
         const v0y = triBuf[f + 1];
