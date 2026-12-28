@@ -235,9 +235,36 @@ namespace C3D {
       let dirty = force || this._worldDirty;
 
       if (this.matrixAutoUpdate) {
-        if (this._localDirty || this._trsChanged()) {
-          this.localMatrix.compose(this.position, this.rotation, this.scale);
-          this._snapshotTRS();
+        // the compare with the last TRS is written out instead of calling
+        // _trsChanged, because this runs for every node every frame
+        const position = this.position;
+        const rotation = this.rotation;
+        const scale = this.scale;
+        const last = this._trsSnapshot;
+        if (
+          this._localDirty ||
+          last[0] !== position.x ||
+          last[1] !== position.y ||
+          last[2] !== position.z ||
+          last[3] !== rotation.x ||
+          last[4] !== rotation.y ||
+          last[5] !== rotation.z ||
+          last[6] !== rotation.w ||
+          last[7] !== scale.x ||
+          last[8] !== scale.y ||
+          last[9] !== scale.z
+        ) {
+          this.localMatrix.compose(position, rotation, scale);
+          last[0] = position.x;
+          last[1] = position.y;
+          last[2] = position.z;
+          last[3] = rotation.x;
+          last[4] = rotation.y;
+          last[5] = rotation.z;
+          last[6] = rotation.w;
+          last[7] = scale.x;
+          last[8] = scale.y;
+          last[9] = scale.z;
           this._localDirty = false;
           dirty = true;
         }
@@ -295,21 +322,6 @@ namespace C3D {
         this._trsSnapshot[8] !== this.scale.y ||
         this._trsSnapshot[9] !== this.scale.z
       );
-    }
-
-    public _snapshotTRS() {
-      this._trsSnapshot[0] = this.position.x;
-      this._trsSnapshot[1] = this.position.y;
-      this._trsSnapshot[2] = this.position.z;
-
-      this._trsSnapshot[3] = this.rotation.x;
-      this._trsSnapshot[4] = this.rotation.y;
-      this._trsSnapshot[5] = this.rotation.z;
-      this._trsSnapshot[6] = this.rotation.w;
-
-      this._trsSnapshot[7] = this.scale.x;
-      this._trsSnapshot[8] = this.scale.y;
-      this._trsSnapshot[9] = this.scale.z;
     }
   }
 }
