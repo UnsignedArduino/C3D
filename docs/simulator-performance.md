@@ -263,6 +263,9 @@ whenever `|a*b| < 2^31` (both wrap mod 2^32), so write the shift directly. For h
 On an arithmetic-bound loop (no shim calls), unrolling 8x took 3.94 ns/iter → **1.65 ns/iter, a 2.4x
 speed-up**, purely from amortizing the dispatch. Unroll where the body is arithmetic, not where it's
 calls.
+
+`fill` on a `number[]` is a TypeScript loop in pxt, unlike the native `Buffer.fill`. Writing it out
+unrolled 8x took clearing the 19 200 pixel depth buffer from ~0.29 ms to ~0.23 ms.
  
 ---
 

@@ -397,11 +397,13 @@ results on through flat buffers:
 
 ```
 // GeometryStage, overwritten by every model
-_vertexBuf: number[]   x y z w  u v per vertex, clip space; u v are 0 without a TextureMaterial.
+_vertexBuf: number[]   x y z w  u v per vertex, clip space; u v are unused without a TextureMaterial.
                        Projection turns these into screen x y, NDC z, 1/w, u/w, v/w.
-_indicesBuf: number[]
-_faceBuf: number[]     source face index per output triangle
-_triBuf: number[]      corners, gradients and edge slopes per triangle that isn't culled
+_indicesBuf: number[]  read only: the mesh's own indices when nothing needed clipping
+_faceBuf: number[]     source face index per output triangle. Read only too, 0 1 2 ... when nothing
+                       needed clipping
+_triBuf: number[]      corners, gradients and edge slopes per triangle that isn't culled. Leftovers from
+                       older triangles where start >= end in _triIntBuf, so check that first
 _triIntBuf: number[]   its source face, columns and corner offsets, apart from the decimals because V8
                        stores whole numbers differently
 
@@ -409,7 +411,7 @@ _triIntBuf: number[]   its source face, columns and corner offsets, apart from t
 depth: number[]        float NDC depth; 2 means background
 color: Buffer          palette colour before shading
 level: number[]        light level × 16, whole numbers that can go past full brightness. Written by
-                       Lighting.apply
+                       Lighting.apply, but only when a light differs per pixel
 faceId: number[]       which face is visible, an index into Lighting._faceBuf. 0 means unlit
 
 // Rasterizer
@@ -419,6 +421,8 @@ _matTextureBuffer: Buffer  the current model's texture, column-major (x * height
 _faceBuf: number[]     4 numbers per face drawn this frame, from every model: unit world normal
                        x y z, then 1 if it receives shadows. Face 0 is reserved for unlit
 _firstFace: number     where the current model's faces start in it, or -1 if it's unlit
+_faceLevels: number[]  level × 16 per face from ambient and the directional lights without shadows
+_perPixel: boolean     whether level was filled this frame
 _pixelToWorld: Mat4    pixel and depth to world position, rebuilt once per frame
 _toMap: Mat4           world position to texel and depth on the current light's shadow map
 
@@ -608,7 +612,7 @@ new Model(Mesh.box(), new TextureMaterial(crateImg))     // a texture
   ignore them. A `TextureMaterial` on a mesh whose `uvs` are missing or aren't exactly 2 per vertex
   is an error, checked once per model.
 - **The vertex stride is always 6,** even for untextured models, which store 0 for u and v. That costs
-  two writes and two multiplies per vertex and nothing per pixel, which is cheaper than the
+  two writes per vertex and nothing per pixel, which is cheaper than the
   complexity of a stride that changes per model.
 - **UVs outside 0..1 repeat the texture,** negative ones included, and textures can be any size.
   JavaScript's `%` keeps the sign and `| 0` rounds towards zero, so both go wrong below 0. The
@@ -668,8 +672,9 @@ drawn.
 **Lighting is deferred:** nothing is lit until every model has been drawn. A frame then goes:
 
 ```
-every pixel's level = ambient
-for each light:
+every face's level = ambient + each directional light without shadows
+every pixel's level = its face's level
+for each other light:
     for each pixel that isn't background or unlit:
         position = rebuilt from the pixel's depth
         normal   = _faceBuf[faceId]
@@ -745,8 +750,8 @@ was blocked. It's fully deferred now, mainly because that is easier to understan
 4. **Cost scales with screen pixels, not triangles or overdraw.** At 160×120 that is at most 19 200
    pixels per light.
 
-**The price is that every light costs time per pixel,** even without shadows and even if it reaches
-nothing. Before, a light without shadows was almost free. See Costs.
+**The price is that spot, point and shadowed lights cost time per pixel,** even if they reach nothing.
+Directional lights without shadows only cost time per face. See Costs.
 
 ### Shading modes
 
@@ -852,11 +857,14 @@ How lighting runs:
   scale works, mirrored models included. The faces of every model go into one array, `_faceBuf`, and
   `_firstFace` is where the current model starts. It runs before clipping, and the rasterizers write
   `_firstFace` + the source face index, so every piece of a clipped triangle keeps its face.
-- **`apply` runs one pass per light,** straight from the `Light` object. Its settings are read into
-  locals before the loop. The order doesn't matter, because the passes only add.
+- **`apply` runs one pass per light,** straight from the `Light` object, except for directional lights
+  without shadows. Its settings are read into locals before the loop. The order
+  doesn't matter, because the passes only add.
 - **Directional lights** only need the normal: brightness is its dot product with the direction
-  *towards* the light (the light's local +Z axis). Without shadows the pass never works out where the
-  pixel is, so it has its own function, `_addDirectional`.
+  *towards* the light (the light's local +Z axis). Without shadows that is the same for a whole face, so
+  `_addFaceLevels` adds them up once per face, together with ambient.
+- **Without any other lights, `level` is never filled.** `resolve` then reads each face's level directly.
+  A new pass that changes `level` has to set `_perPixel`, and call `_fillLevels` if `apply` didn't.
 - **Spot and point lights** rebuild the pixel's world position (see Shadows). Brightness is the dot
   product with the direction to the light, times `1 - distance / range`. A spot light also fades
   linearly between `cos(angle)` and `cos(angle · (1 − penumbra))`.
@@ -1127,10 +1135,11 @@ stage is running at the time. That can look like a slower `timeResolve` in scene
 
 - **Only visit the pixels a spot or point light can reach.** Its light now stops exactly at `range`, so
   a screen rectangle around that sphere can't cut anything off. That should make small lights much
-  cheaper, but does nothing for one that covers the screen. Not tried yet.
-- **Light flat faces once per directional light.** Every pixel of a face gets the same amount from one,
-  so it could be worked out per face and looked up per pixel. The shadow test still has to be per pixel.
-  It helps most with several directional lights, and costs some simplicity.
+  cheaper, but does nothing for one that covers the screen. Tried once: about 100 lines, the right
+  pixels, and no measurable gain, because the benchmark's lights cover 68–100% of the screen. It needs
+  a test with small or distant lights first.
+- **Work out shadowed directional lights per face too,** leaving only the shadow test per pixel. Tried
+  once, and no consistent gain in the benchmark. Those without shadows already work this way.
 - **Static and dynamic caster layers.** Keep a cached map of the casters that haven't moved, copy it
   each frame, and draw only the movers on top. A caster that moves is demoted to the dynamic layer;
   the static layer is rebuilt when that happens. This is the big win for "static level, a few moving
@@ -1159,6 +1168,7 @@ class Fog {
 ```
 
 - **Fog turns each pixel's depth into a fog level,** in a pass between `Lighting.apply` and `resolve`.
+  It needs `level` to be filled, see `_perPixel` in Lights.
   The depth is already in the G-buffer, so the rasterizers don't change. It hides the far plane.
 - **Without a table of its own, fog just lowers the light level**, so distant things fade to black
   through the same ramps as lighting. This needs no extra setup and suits dark scenes.
