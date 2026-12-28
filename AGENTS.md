@@ -42,20 +42,29 @@ hand-aligned layout, put `// biome-ignore format: <reason>` above it. All text f
 To view output: make sure `mkc serve` is running, open `127.0.0.1:7001` with the chrome-devtools MCP,
 read `console.log` output via the console tools, and take a screenshot to confirm visual output.
 
-To check that a change doesn't alter what gets drawn, or how fast, compare it with a commit from before
-it. Needs `mkc serve` running and a browser to open the URL that `capture` and `bench` print:
+To check that a change doesn't alter what gets drawn, or how fast, compare the working tree with a commit
+from before it:
 
 ```bash
-node tools/snapshots/snapshots.js capture before --ref master   # fixed scenes, from a commit
-node tools/snapshots/snapshots.js capture after                 # same, from the working tree
-node tools/snapshots/snapshots.js capture-diff before after     # exits 1 if any pixel or count differs
-node tools/snapshots/snapshots.js bench before --ref master     # test_C3D_benchmark.ts, 1-2 min
-node tools/snapshots/snapshots.js bench after
-node tools/snapshots/snapshots.js bench-diff before after       # times next to each other, and the change in %
-node tools/count_frame_properties.js                            # after a build, flags functions near 128
+pnpm test:visual              # every pixel of fixed scenes against master, under a minute
+pnpm test:speed               # frame times against master, a few minutes
+pnpm test:visual --ref abc123 # against another commit, both commands take it
+node tools/count_frame_properties.js   # after a build, flags functions near 128
 ```
 
-Snapshot results go to `built/snapshots/`.
+- **When:** run `test:visual` after any engine change. Also run `test:speed` after touching a per-vertex or
+  per-pixel path.
+- **Setup:** only `pnpm install`, `mkc`, and Chrome or Edge. They open the browser themselves, and start
+  `mkc serve` if it isn't running.
+- **`test:visual`** ends with `PASS` or `FAIL` and exits with 1 if any pixel or count differs, or 2 if
+  something went wrong. For an intended change, look at `visual_before.png`, `visual_after.png` and
+  `diff.png` (changes in magenta).
+- **`test:speed`** never fails. Below 0% in `change` is faster, but a higher score is better. The same code
+  can differ by 5% in score and almost 20% in one test, so run it again before believing a small change.
+- **On `master` after committing,** pass `--ref`, or it compares the commit with itself.
+
+Results go to `built/snapshots/`. `tools/snapshots/snapshots.js` runs both, and has commands for the
+separate steps and options like `--no-browser`, described at the top of the file.
 
 GitHub runs `pnpm format:check` on every pull request and push to `master`.
 
