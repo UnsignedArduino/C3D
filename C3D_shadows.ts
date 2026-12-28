@@ -176,6 +176,8 @@ namespace C3D {
         const start = triIntBuf[n + 1];
         const middle = triIntBuf[n + 2];
         const end = triIntBuf[n + 3];
+        // covers no columns, so there may be nothing in triBuf for it
+        if (start >= end) continue;
         const f = i * TRI_STRIDE;
         const v0x = triBuf[f];
         const v0y = triBuf[f + 1];
