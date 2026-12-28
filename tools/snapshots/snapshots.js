@@ -1,5 +1,5 @@
-// Compares two versions of the engine: every pixel of a set of fixed scenes, and
-// frame times. Needs `mkc serve` running (it borrows its simulator) and a browser.
+// Compares two versions of the engine: every pixel of the scenes in
+// test_C3D_scenes.ts, and the frame times of test_C3D_benchmark.ts. Needs `mkc serve` running (it borrows its simulator) and a browser.
 //
 //   node tools/snapshots/snapshots.js capture before --ref master
 //   node tools/snapshots/snapshots.js capture after
@@ -13,9 +13,9 @@
 // print a URL to open and exit once the page is done. Everything is written to
 // built/snapshots, which git ignores.
 //
-// Lines in scenes.ts and the mains between "// #if Name" and "// #endif" are left out
-// for versions of the engine without a class of that name. diff lists their images as
-// missing.
+// The tests always come from the working tree. Lines in them between "// #if Name" and
+// "// #endif" are left out for versions of the engine without a class or enum of that
+// name. diff lists their images as missing, and times shows a dash.
 const { execFileSync, execSync } = require("child_process");
 const fs = require("fs");
 const http = require("http");
@@ -34,9 +34,12 @@ function fail(message) {
 
 // ---- building
 
-// a project of its own with the engine's files and one of the two mains, so the
-// real main.ts never has to change
-function build(name, mainFile, ref) {
+const TEST_FILES = ["test_C3D_benchmark.ts", "test_C3D_scenes.ts", "test.ts"];
+const MODE_LINE = 'const C3D_TEST_MODE: string = "benchmark";';
+
+// a project of its own with the engine's files and the tests, so --ref never has to
+// touch the working tree. mode is one of the modes in test.ts
+function build(name, mode, ref) {
   const read = (file) =>
     ref
       ? execFileSync("git", ["show", `${ref}:${file}`], { cwd: ROOT })
@@ -52,18 +55,20 @@ function build(name, mainFile, ref) {
     source += text;
     fs.writeFileSync(path.join(dir, f), text);
   }
-  // always today's scenes, or there would be nothing to compare
-  const copy = (from, to) => {
-    const text = fs
-      .readFileSync(path.join(__dirname, from), "utf8")
+  // always today's tests, or there would be nothing to compare
+  for (const f of TEST_FILES) {
+    let text = fs
+      .readFileSync(path.join(ROOT, f), "utf8")
       .replace(/\/\/ #if (\w+)[^]*?\/\/ #endif/g, (block, needed) =>
-        new RegExp(`class ${needed}\\b`).test(source) ? block : "",
+        new RegExp(`(class|enum) ${needed}\\b`).test(source) ? block : "",
       );
-    fs.writeFileSync(path.join(dir, to), text);
-  };
-  copy("scenes.ts", "scenes.ts");
-  copy(mainFile, "main.ts");
-  config.files = [...engine, "scenes.ts", "main.ts"];
+    if (f == "test.ts") {
+      if (!text.includes(MODE_LINE)) fail(`test.ts has no line ${MODE_LINE}`);
+      text = text.replace(MODE_LINE, MODE_LINE.replace("benchmark", mode));
+    }
+    fs.writeFileSync(path.join(dir, f), text);
+  }
+  config.files = [...engine, ...TEST_FILES];
   config.testFiles = [];
   fs.writeFileSync(path.join(dir, "pxt.json"), JSON.stringify(config, null, 4));
   try {
@@ -105,7 +110,7 @@ addEventListener("message", (e) => {
     log += "\\nEXCEPTION " + d.exceptionMessage + "\\n";
     finish("with an exception");
   }
-  if (log.includes("ALLDONE")) finish("you can close this tab");
+  if (/C3D_(BENCH|SCENES)_DONE/.test(log)) finish("you can close this tab");
 });
 fetch("/binary.js").then((r) => r.text()).then((text) => { code = text; sim.src = "/sim.html"; });
 </script>`;
@@ -281,29 +286,55 @@ function diff(nameA, nameB) {
 
 // ---- timings
 
-function times(names) {
-  const columns = "total shade geom raster map resolve p95 max".split(" ");
-  console.log(
-    `${"capture".padEnd(16)}${"scene".padEnd(18)}${columns.map((c) => c.padStart(8)).join("")}  (ms)`,
-  );
-  for (const name of names) {
-    const file = path.join(OUT, `${name}_bench.txt`);
-    if (!fs.existsSync(file)) fail(`No benchmark called ${name}`);
-    const rounds = {};
-    for (const line of fs.readFileSync(file, "utf8").split("\n")) {
-      const [kind, scene, ...values] = line.trim().split(" ");
-      if (kind == "EXCEPTION") fail(`${name}: ${line}`);
-      if (kind == "BENCH") (rounds[scene] ||= []).push(values.map(Number));
-    }
-    for (const scene in rounds) {
-      const kept = rounds[scene].slice(1); // the first round is warm-up
-      const row = columns.map((_, i) => {
-        const sorted = kept.map((r) => r[i]).sort((x, y) => x - y);
-        return (sorted[sorted.length >> 1] / 1000).toFixed(2).padStart(8);
-      });
-      console.log(name.padEnd(16) + scene.padEnd(18) + row.join(""));
-    }
+function loadBench(name) {
+  const file = path.join(OUT, `${name}_bench.txt`);
+  if (!fs.existsSync(file)) fail(`No benchmark called ${name}`);
+  const bench = { name, tests: {}, summary: null };
+  for (const line of fs.readFileSync(file, "utf8").split(/\r?\n/)) {
+    if (line.startsWith("EXCEPTION")) fail(`${name}: ${line}`);
+    const json = /^C3D_BENCH_JSON (.*)/.exec(line);
+    if (!json) continue;
+    const data = JSON.parse(json[1]);
+    if (data.type == "error") fail(`${name}: ${data.message}`);
+    if (data.type == "result") bench.tests[data.name] = data;
+    if (data.type == "summary") bench.summary = data;
   }
+  if (Object.keys(bench.tests).length == 0) fail(`${name} has no results`);
+  return bench;
+}
+
+function times(names) {
+  const benches = names.map(loadBench);
+  // ms is what the score uses, the parts add up to about the mean
+  const columns = {
+    ms: (t) => t.ms,
+    mean: (t) => t.meanMs,
+    p95: (t) => t.p95Ms,
+    max: (t) => t.maxMs,
+    map: (t) => t.partsMs.shadowMap,
+    normals: (t) => t.partsMs.normals,
+    geom: (t) => t.partsMs.vertex + t.partsMs.clip + t.partsMs.project,
+    raster: (t) => t.partsMs.raster,
+    resolve: (t) => t.partsMs.resolve,
+  };
+  const row = (test, name, cells) =>
+    console.log(
+      test.padEnd(20) +
+        name.padEnd(16) +
+        cells.map((c) => c.padStart(9)).join(""),
+    );
+  row("test", "benchmark", Object.keys(columns));
+  const tests = new Set(benches.flatMap((b) => Object.keys(b.tests)));
+  for (const test of tests)
+    for (const { name, tests } of benches) {
+      const result = tests[test];
+      const cells = Object.values(columns).map((read) =>
+        result ? read(result).toFixed(2) : "-",
+      );
+      row(test, name, cells);
+    }
+  for (const { name, summary } of benches)
+    console.log(`${name}: ${summary ? `score ${summary.score}` : "no score"}`);
 }
 
 // ---- command line
@@ -319,14 +350,14 @@ async function main() {
   fs.mkdirSync(OUT, { recursive: true });
   const name = names[0];
   if (command == "capture") {
-    await run(build(name, "shoot.ts", ref), path.join(OUT, `${name}.txt`));
+    await run(build(name, "scenes", ref), path.join(OUT, `${name}.txt`));
     const images = Object.values(load(name).images);
     writeSheet(path.join(OUT, `${name}.png`), images, (image, x, y) =>
       PALETTE[pixel(image, x, y)],
     );
   } else if (command == "bench") {
     await run(
-      build(`${name}_bench`, "bench.ts", ref),
+      build(`${name}_bench`, "benchmark", ref),
       path.join(OUT, `${name}_bench.txt`),
     );
     times([name]);

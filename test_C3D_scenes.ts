@@ -1,22 +1,34 @@
-// Fixed scenes for comparing two versions of the engine, see snapshots.js. They only
-// use the public API plus _drawShadowMap, so they build against older versions too.
-// Anything newer goes between #if and #endif, see snapshots.js.
-namespace Snapshots {
+// Fixed scenes that check what the engine draws. test.ts starts them in "scenes" mode.
+// They log every pixel, and "snapshots.js capture" and "diff" compare those between two
+// versions of the engine, see tools/snapshots/snapshots.js. Nothing in here can tell
+// whether a picture is right.
+//
+// They only use the public API plus _drawShadowMap, so they build against older versions
+// too. Anything newer goes between "#if Name" and "#endif" comments, which snapshots.js
+// leaves out for versions without a class or enum of that name. They can't be nested.
+//
+// The very last line logged is C3D_SCENES_DONE, unless the simulator itself crashes.
+namespace C3DScenes {
   const HEX = "0123456789abcdef";
-  export const picture = image.create(160, 120);
-  export const renderer = new C3D.Renderer(picture);
+  let picture: Image; // what the renderer draws to, and what's logged
+  let display: Image; // the picture with text on top, what the player sees
+  let renderer: C3D.Renderer;
+
+  let counting = false; // only count the scenes, for the progress bar
+  let total = 0;
+  let done = 0;
 
   let seed = 1;
-  export function rnd(): number {
+  function rnd(): number {
     // Park-Miller, exact in doubles
     seed = (seed * 16807) % 2147483647;
     return seed / 2147483647;
   }
-  export function reseed(s: number) {
+  function reseed(s: number) {
     seed = s;
   }
 
-  export const letterTexture = img`
+  const letterTexture = img`
     2 2 2 2 2 2 2 4
     2 1 1 1 1 1 1 4
     2 1 f f f f 1 4
@@ -28,17 +40,17 @@ namespace Snapshots {
     2 1 1 1 1 1 1 4
     8 8 8 8 8 8 8 8
   `;
-  export const fenceTexture = img`
+  const fenceTexture = img`
     5 5 5 5
     5 . . 5
     5 . . 5
     5 5 5 5
   `;
-  export const checkerTexture = img`
+  const checkerTexture = img`
     1 c
     c 7
   `;
-  export const COLORS = [2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7];
+  const COLORS = [2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7];
 
   function dumpImage(name: string, im: Image) {
     console.log("SNAP " + name + " " + im.width + " " + im.height);
@@ -50,7 +62,28 @@ namespace Snapshots {
     console.log("END " + name);
   }
 
-  export function shoot(name: string, scene: C3D.Scene, cam: C3D.Camera) {
+  function showProgress(name: string) {
+    const font = image.font5;
+    display.drawImage(picture, 0, 0);
+    display.fillRect(0, 0, display.width, 8, 15);
+    display.print(name, 2, 1, 1, font);
+    const y = display.height - 10;
+    display.fillRect(0, y, display.width, 10, 15);
+    display.print(`scene ${done} of ${total}`, 2, y + 1, 1, font);
+    display.fillRect(
+      0,
+      display.height - 2,
+      (display.width * done) / total,
+      2,
+      7,
+    );
+  }
+
+  function shoot(name: string, scene: C3D.Scene, cam: C3D.Camera) {
+    if (counting) {
+      total++;
+      return;
+    }
     renderer.collectStats = true;
     // twice, so leftovers from the previous scene or frame would show up
     renderer.render(scene, cam);
@@ -77,15 +110,18 @@ namespace Snapshots {
           s.pixelsWritten,
         ].join(","),
     );
+    done++;
+    showProgress(name);
     pause(1);
   }
 
-  export function shootMap(name: string) {
+  function shootMap(name: string) {
+    if (counting) return;
     const m = renderer._drawShadowMap();
     if (m) dumpImage(name, m);
   }
 
-  export function makeSun(shadow: boolean): C3D.DirectionalLight {
+  function makeSun(shadow: boolean): C3D.DirectionalLight {
     const sun = new C3D.DirectionalLight();
     sun.position.set(-6, 9, -4);
     sun.lookAt(new C3D.Vec3(0, 0, 0));
@@ -97,7 +133,7 @@ namespace Snapshots {
   // up to 5 lights from different sides that add up to about full brightness, the
   // first `casting` of them with shadows. versions with a single shadow light only
   // use the last one
-  export function addLights(w: C3D.Scene, count: number, casting: number) {
+  function addLights(w: C3D.Scene, count: number, casting: number) {
     const from = [-6, 9, -4, 6, 9, -3, 1, 9, 6, -7, 6, 5, 7, 5, 6];
     for (let i = 0; i < count; i++) {
       const light = makeSun(i < casting);
@@ -109,11 +145,7 @@ namespace Snapshots {
   }
 
   // two lights, either of which can cast
-  export function pairScene(
-    w: C3D.Scene,
-    first: boolean,
-    second: boolean,
-  ): C3D.Scene {
+  function pairScene(w: C3D.Scene, first: boolean, second: boolean): C3D.Scene {
     const a = makeSun(first);
     a.intensity = 0.6;
     w.addChild(a);
@@ -127,7 +159,7 @@ namespace Snapshots {
   }
 
   // the scene from main.ts, frozen
-  export function mainScene(sun: C3D.DirectionalLight): C3D.Scene {
+  function mainScene(sun: C3D.DirectionalLight): C3D.Scene {
     const w = new C3D.Scene();
     w.background = 9;
     const cube = new C3D.Model(
@@ -173,7 +205,7 @@ namespace Snapshots {
     return w;
   }
 
-  export function cubes(
+  function cubes(
     count: number,
     spread: number,
     sun: C3D.DirectionalLight,
@@ -202,7 +234,7 @@ namespace Snapshots {
     return w;
   }
 
-  export function cam(
+  function cam(
     x: number,
     y: number,
     z: number,
@@ -218,7 +250,7 @@ namespace Snapshots {
   }
 
   // mirrored, unevenly scaled, unlit, opted-out and inside-out models
-  export function oddScene(sun: C3D.DirectionalLight): C3D.Scene {
+  function oddScene(sun: C3D.DirectionalLight): C3D.Scene {
     const w = new C3D.Scene();
     w.background = 0;
     const bg = image.create(100, 70);
@@ -258,7 +290,7 @@ namespace Snapshots {
   }
 
   // #if SpotLight
-  export function makeSpot(
+  function makeSpot(
     x: number,
     y: number,
     z: number,
@@ -274,7 +306,7 @@ namespace Snapshots {
 
   // a floor in small enough pieces to show the shape of a cone, with a few things
   // standing on it
-  export function spotScene(): C3D.Scene {
+  function spotScene(): C3D.Scene {
     const w = new C3D.Scene();
     w.background = 15;
     w.ambient = 0.1;
@@ -299,7 +331,7 @@ namespace Snapshots {
     return w;
   }
 
-  export function runSpots(view: C3D.Camera) {
+  function runSpots(view: C3D.Camera) {
     const soft = spotScene();
     soft.addChild(makeSpot(0, 4, 2, 0, -1, 0));
     shoot("spot_floor", soft, view);
@@ -337,7 +369,7 @@ namespace Snapshots {
   // #endif
 
   // #if SpotLightShadow
-  export function runSpotShadows(view: C3D.Camera) {
+  function runSpotShadows(view: C3D.Camera) {
     // the same as spot_floor, so only shadows may differ
     const soft = spotScene();
     const lamp = makeSpot(0, 4, 2, 0, -1, 0);
@@ -398,13 +430,13 @@ namespace Snapshots {
   // #endif
 
   // #if PointLight
-  export function makePoint(x: number, y: number, z: number): C3D.PointLight {
+  function makePoint(x: number, y: number, z: number): C3D.PointLight {
     const point = new C3D.PointLight();
     point.position.set(x, y, z);
     return point;
   }
 
-  export function runPoints(view: C3D.Camera) {
+  function runPoints(view: C3D.Camera) {
     // low, between the box and the ball, so they're lit on the sides facing it
     const low = spotScene();
     low.addChild(makePoint(0, 0.5, 0.5));
@@ -504,7 +536,7 @@ namespace Snapshots {
     return w;
   }
 
-  export function runPointShadows(view: C3D.Camera) {
+  function runPointShadows(view: C3D.Camera) {
     // the same as point_floor, so only shadows may differ
     const low = spotScene();
     const near = makePoint(0, 0.5, 0.5);
@@ -592,7 +624,7 @@ namespace Snapshots {
   }
   // #endif
 
-  export function runAll() {
+  function runAll() {
     const front = cam(0, 0, 5, 0, 0, 0);
     const high = cam(4, 5, 6, 0, -1, 0);
     const low = cam(0, -1.7, 3, -1, -1.2, -3); // near-plane clipping
@@ -694,7 +726,35 @@ namespace Snapshots {
 
     // back to unshadowed after shadowed and wireframe frames
     shoot("after_all", mainScene(makeSun(false)), front);
+  }
 
-    console.log("ALLDONE");
+  function showEnd(title: string, color: number, message: string) {
+    display.fill(15);
+    display.printCenter(title, 40, color);
+    display.printCenter(message, 60, 1, image.font5);
+  }
+
+  export function start() {
+    // a scene of its own, like the benchmark
+    game.pushScene();
+    game.stats = false;
+    picture = image.create(160, 120);
+    display = image.create(160, 120);
+    scene.setBackgroundImage(display);
+    renderer = new C3D.Renderer(picture);
+    control.runInParallel(() => {
+      pause(500);
+      try {
+        counting = true;
+        runAll();
+        counting = false;
+        runAll();
+        showEnd("ALL SCENES DRAWN", 7, `${done} scenes in the console`);
+      } catch (e) {
+        console.log(`EXCEPTION ${e}`);
+        showEnd("SCENES FAILED", 2, `${e}`);
+      }
+      console.log("C3D_SCENES_DONE");
+    });
   }
 }

@@ -1092,8 +1092,8 @@ ground.castShadow = false                     // a floor almost never shadows an
 
 #### Costs
 
-Measured with `snapshots.js bench` in the simulator, in ms per frame. *Before* is the last version that
-lit faces instead of pixels.
+Measured in the simulator with an older `snapshots.js bench`, which had its own scenes, in ms per frame.
+*Before* is the last version that lit faces instead of pixels.
 
 | Scene | Before | Deferred |
 |---|---|---|
@@ -1281,8 +1281,9 @@ because they look best on it. Apart from that, the order is flexible. Making spo
 
 - **`tools/snapshots/snapshots.js` compares two versions of the engine**, pixel by pixel over fixed
   scenes (`capture`, `diff`) and by frame time (`bench`, `times`). It can build any commit, so there are
-  no stored baselines. Add a scene to `scenes.ts` for anything new that draws, between `// #if ClassName`
-  and `// #endif` if it needs a class that older commits don't have. A pure refactor or a
+  no stored baselines. The scenes are in `test_C3D_scenes.ts` and the benchmark is
+  `test_C3D_benchmark.ts`. Add a scene for anything new that draws, between `// #if ClassName`
+  and `// #endif` if it needs a class or enum that older commits don't have. A pure refactor or a
   caching change should differ by 0 pixels.
 - **The old benchmark scene is a worst case.** It has 1000 unit cubes in a ±5 box with the camera at
   z = 10, which gives ~112 covered pixels per triangle with ~93% of them z-rejected. It measures
