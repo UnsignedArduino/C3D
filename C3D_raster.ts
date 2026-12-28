@@ -179,16 +179,16 @@ namespace C3D {
           const yEndValue = Math.ceil(bottomY);
           const yEnd = yEndValue > height ? height : yEndValue;
           let z = v0z + dzdx * (x - v0x) + dzdy * (yStart - v0y);
-          let j = x * height + yStart;
+          const last = x * height + yEnd;
           pixelsTested += yEnd - yStart;
-          for (let y = yStart; y < yEnd; y++) {
-            if (z < zBuf[j]) {
+          // j alone drives the loop, and zBuf goes first to need one less temporary
+          for (let j = x * height + yStart; j < last; j++) {
+            if (zBuf[j] > z) {
               zBuf[j] = z;
               baseBuf[j] = singleOrFaceColor;
               faceIdBuf[j] = id;
               pixelsWritten++;
             }
-            j++;
             z += dzdy;
           }
         }
@@ -314,10 +314,11 @@ namespace C3D {
           let invW = v0invW + dInvWdx * offX + dInvWdy * offY;
           let uw = v0uw + duwdx * offX + duwdy * offY;
           let vw = v0vw + dvwdx * offX + dvwdy * offY;
-          let j = x * height + yStart;
+          const last = x * height + yEnd;
           pixelsTested += yEnd - yStart;
-          for (let y = yStart; y < yEnd; y++) {
-            if (z < zBuf[j]) {
+          // j alone drives the loop, and zBuf goes first to need one less temporary
+          for (let j = x * height + yStart; j < last; j++) {
+            if (zBuf[j] > z) {
               const w = 1 / invW;
               const tx = ((uw * w * texWidth) | 0) % texWidth;
               const ty = ((vw * w * texHeight) | 0) % texHeight;
@@ -329,7 +330,6 @@ namespace C3D {
                 pixelsWritten++;
               }
             }
-            j++;
             z += dzdy;
             invW += dInvWdy;
             uw += duwdy;
