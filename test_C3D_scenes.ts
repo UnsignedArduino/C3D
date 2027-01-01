@@ -499,6 +499,58 @@ namespace C3DScenes {
   }
   // #endif
 
+  // #if PointLight
+  // lights with a short range, for anything that skips pixels they can't reach. every
+  // scene is drawn with point lights, then with spot lights that shine all around or
+  // straight down
+  function runSmallLights() {
+    const view = cam(0, 5, 1, 0, -1, 0);
+    const ortho = new C3D.OrthographicCamera(7, -50, 50);
+    ortho.position.set(0, 3, 5);
+    ortho.lookAt(new C3D.Vec3(0, -1, 0));
+    ortho.updateWorldMatrix(true);
+    const inside = cam(0.5, 0, 2.5, 0, -0.7, 0);
+    const shootAll = (
+      name: string,
+      from: C3D.Camera,
+      range: number,
+      at: number[],
+    ) => {
+      for (let kind = 0; kind < 3; kind++) {
+        const w = spotScene();
+        for (let i = 0; i < at.length; i += 3) {
+          const x = at[i];
+          const y = at[i + 1];
+          const z = at[i + 2];
+          if (kind == 0) {
+            const point = makePoint(x, y, z);
+            point.range = range;
+            point.intensity = 4; // or most of the range is too dark to see
+            w.addChild(point);
+          } else {
+            const spot = makeSpot(x, y, z, x, y - 1, z + 0.001);
+            spot.range = range;
+            spot.intensity = 4;
+            spot.angle = kind == 1 ? Math.PI : 0.8;
+            w.addChild(spot);
+          }
+        }
+        shoot(`small_${name}_${["point", "round", "spot"][kind]}`, w, from);
+      }
+    };
+    // one in the middle, then cut off by each side of the screen and two corners
+    const edges = [0, 0, 0, -5.2, 0, 0, 5.2, 0, 0, 0, 0, -4.2, 0, 0, 3.6];
+    shootAll("edges", view, 1.6, edges);
+    shootAll("corners", view, 1.6, [-5.2, 0, -4.2, 4.8, 0, 3.4]);
+    shootAll("ortho", ortho, 1.6, edges);
+    // the camera is within reach, with the light in front of it and behind it
+    shootAll("inside", inside, 4, [0, 0.5, 0.5]);
+    shootAll("behind", inside, 4, [0.5, 0.3, 3.5]);
+    // level with the camera, so the sphere goes through the near plane to one side
+    shootAll("beside", inside, 2.5, [2, 0, 2.5]);
+  }
+  // #endif
+
   // #if PointLightShadow
   // a room with a light in the middle, 6 units to every wall, and a ball in each of
   // the given directions
@@ -958,6 +1010,7 @@ namespace C3DScenes {
     // #endif
     // #if PointLight
     runPoints(high);
+    runSmallLights();
     // #endif
     // #if PointLightShadow
     runPointShadows(high);

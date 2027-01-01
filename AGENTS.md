@@ -49,6 +49,9 @@ from before it:
 pnpm test:visual              # every pixel of fixed scenes against master, under a minute
 pnpm test:speed               # frame times against master, a few minutes
 pnpm test:visual --ref abc123 # against another commit, both commands take it
+pnpm test:speed --after abc123 # measures a commit instead of the working tree
+node tools/snapshots/snapshots.js status     # lists the runs, with their ids
+node tools/snapshots/snapshots.js wait <id>  # continues a stopped run, or shows its results
 node tools/count_frame_properties.js   # after a build, flags functions near 128
 ```
 
@@ -57,19 +60,25 @@ node tools/count_frame_properties.js   # after a build, flags functions near 128
 - **Setup:** only `pnpm install`, `mkc`, and Chrome or Edge. They open the browser themselves, and start
   `mkc serve` if it isn't running.
 - **`test:visual`** ends with `PASS` or `FAIL` and exits with 1 if any pixel or count differs, or 2 if
-  something went wrong. For an intended change, look at `visual_before.png`, `visual_after.png` and
-  `diff.png` (changes in magenta).
-- **`test:speed`** never fails. Below 0% in `change` is faster, but a higher score is better. The same code
-  has differed by 14% in score in a cloud container, so run it a few times and only believe a change that keeps
-  showing up.
+  something went wrong. For an intended change, look at the `before.png`, `after.png` and `diff.png` it lists
+  (changes in magenta).
+- **`test:speed`** never fails. Below 0% in `change` is faster, but a higher score is better. It alternates
+  between the two versions for 3 rounds, and marks a test `faster` or `slower` if the ranges of the rounds don't
+  overlap. About 1 in 10 tests gets that by chance, so only believe a change that shows up in a second run too.
+  `--rounds 5` is more certain. Ignore the change of tests marked `~20 ms`, the simulator's pauses fake large ones
+  there. The second table has the change of every stage.
+- **Editing during a test:** safe as soon as it prints `Copied the files`. Avoid other heavy work during
+  `test:speed`.
 - **Several agents at once:** give each its own git worktree (with its own `pnpm install`), or the results mix
-  everyone's edits. Only one test runs at a time on a computer and the rest wait for their turn, so run them in
-  the background. Don't edit files until it prints `Both versions are built`, and avoid other heavy work
-  during `test:speed`. After merging several optimizations, test the combined result too.
+  everyone's edits. Only one test runs at a time on a computer, first come first served, so run them in the
+  background. If the command gets stopped, `wait <id>` continues with the files it copied and its old place in
+  line. Nothing happens to a run while no command waits for it. After merging several optimizations, test the
+  combined result too.
 - **On `master` after committing,** pass `--ref`, or it compares the commit with itself.
 
-Results go to `built/snapshots/`. `tools/snapshots/snapshots.js` runs both, and has commands for the
-separate steps and options like `--no-browser`, described at the top of the file.
+Every run keeps its results and a copy of the source in `built/snapshots/runs/<id>/`, in the main checkout even
+when it ran in a worktree. The newest 30 are kept. `tools/snapshots/snapshots.js` runs both, and has commands for
+the separate steps and options like `--no-browser`, described at the top of the file.
 
 GitHub runs `pnpm format:check` on every pull request and push to `master`.
 

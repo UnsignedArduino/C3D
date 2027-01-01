@@ -17,6 +17,9 @@
 // Times in them are in ms. The very last line is C3D_BENCH_DONE, unless the simulator
 // itself crashes, which it logs as "sim error".
 //
+// snapshots.js sets ROUNDS to 1 and loads the page again for more, so it can take turns
+// between two versions of the engine.
+//
 // snapshots.js leaves out lines between "#if Name" and "#endif" comments for versions of
 // the engine without a class or enum of that name. They can't be nested. Without the
 // games there is no score, only the results of each test.
@@ -25,7 +28,7 @@
 // simulator also pauses for about 5 ms after every 20 ms of work, so times over 20 ms
 // include that, like they would in a game.
 namespace C3DBench {
-  const VERSION = 1; // change this whenever scores stop being comparable
+  const VERSION = 2; // change this whenever scores stop being comparable
 
   const WARMUP_FRAMES = 20; // per test, once for all of them before the first round
   const ROUNDS = 3;
@@ -586,6 +589,43 @@ namespace C3DBench {
   }
   // #endif
 
+  // #if PointLight
+  // lights that only reach a small part of the screen each
+  function buildSmallLights(w: World) {
+    addLitRoom(w, color(1));
+    for (let i = 0; i < 8; i++) {
+      const x = (i % 4) * 3 - 4.5;
+      const z = i < 4 ? -2 : 2;
+      if (i % 2) addPoint(w, x, 1, z, 0.9).range = 2.5;
+      else {
+        const spot = addSpot(w, x, 2, z, 0.9);
+        spot.lookAt(new C3D.Vec3(x, 0, z));
+        spot.range = 3;
+      }
+    }
+    w.update = (t) => sway(w, t);
+  }
+
+  // lights that don't reach anything on the screen: half are behind the camera or to
+  // the side, half are in front of it but too far from everything
+  function buildFarLights(w: World) {
+    addLitRoom(w, color(1));
+    for (let i = 0; i < 8; i++) {
+      const side = i < 4 ? -1 : 1;
+      const x = i % 2 ? side * 18 : side * 3;
+      const y = i % 4 < 2 ? 3 : 7;
+      const z = i % 4 < 2 ? 14 : -14;
+      if (i % 2) addPoint(w, x, y, z, 0.9).range = 4;
+      else {
+        const spot = addSpot(w, x, y, z, 0.9);
+        spot.lookAt(new C3D.Vec3(x, 0, z));
+        spot.range = 4;
+      }
+    }
+    w.update = (t) => sway(w, t);
+  }
+  // #endif
+
   // #if ShadowUpdate
   // redraws one flat map with a lot in it. the camera looks at very little of it
   function buildShadowMap(w: World) {
@@ -1137,6 +1177,8 @@ namespace C3DBench {
       // #endif
       // #if PointLight
       new Test("light-point", Group.Stage, buildPoints),
+      new Test("light-small", Group.Stage, buildSmallLights),
+      new Test("light-far", Group.Stage, buildFarLights),
       // #endif
       // #if ShadowUpdate
       new Test("shadow-map", Group.Stage, buildShadowMap),
@@ -1345,6 +1387,8 @@ namespace C3DBench {
         for (const time of round) sum += time;
         return round3(sum / round.length / 1000);
       }),
+      // of the first round, which is the only one in the builds of snapshots.js
+      frameMs: test.rounds[0].map((time) => round3(time / 1000)),
       frames: test.frames,
       capped: test.capped,
       // these add up to about meanMs
