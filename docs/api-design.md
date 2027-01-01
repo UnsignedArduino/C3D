@@ -1281,15 +1281,23 @@ because they look best on it. Apart from that, the order is flexible. Making spo
 
 - **`pnpm test:visual` and `pnpm test:speed` compare the working tree with `master`**, or with the commit
   given with `--ref`: pixel by pixel over fixed scenes, and by frame time. Both run
-  `tools/snapshots/snapshots.js`, which builds the older version itself, so there are no stored baselines.
+  `tools/snapshots/snapshots.js`, which builds the older version itself. The images of a commit are reused
+  while the tests stay the same, and drawn again before anything is reported as different.
   Its separate steps (`capture`, `capture-diff`, `bench`, `bench-diff`) are for anything else, like comparing
   three benchmarks. The scenes are in `test_C3D_scenes.ts` and the benchmark is `test_C3D_benchmark.ts`.
 - **Add a scene for anything new that draws,** between `// #if ClassName` and `// #endif` if it needs a class
   or enum that older commits don't have. `test:visual` lists those as new instead of failing. A pure
   refactor or a caching change should differ by 0 pixels.
-- **Frame times are noisy.** Comparing the same engine code twice in a cloud container gave -5% and +14% in
-  score, so only trust a change that shows up in several runs.
-  Only one test runs at a time on a computer, because two would slow each other down.
+- **Frame times are noisy.** Measuring all of one version and then all of the other gave -5% and +14% in score
+  for the same engine code in a cloud container. So `test:speed` alternates between them, which spreads
+  anything that slows the computer down over both, and shows the range over the rounds. Still only
+  trust a change that shows up in several runs. Only one test runs at a time on a computer, because two would slow
+  each other down.
+- **Tests around 20 ms per frame can't be compared.** The simulator pauses for about 5 ms after 20 ms of work,
+  so each frame takes either ~19 or ~25 ms, and a tiny difference decides which. `dungeon-high` was 14%
+  slower in all three rounds with the same code. `test:speed` marks these with `~20 ms`.
+- **`light-small` and `light-far` are for skipping pixels a light can't reach** (§7, Shadows, Later). Lights
+  in the other tests reach most of the screen. The `small_` scenes check the same for correctness.
 - **The old benchmark scene is a worst case.** It has 1000 unit cubes in a ±5 box with the camera at
   z = 10, which gives ~112 covered pixels per triangle with ~93% of them z-rejected. It measures
   triangle setup and overdraw, not span throughput. Keep a second scene with fewer, larger triangles,
